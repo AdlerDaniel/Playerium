@@ -4,12 +4,81 @@ import {mountCover,retainArtwork} from './artwork.js';
 export function renderQueueList(ui,host,upcoming){
  const list=document.createElement('div');
  list.className='queue-list';
- for(const {track,index} of upcoming)list.append(queueRow(ui,track,index,list));
+ const occurrences = new Map();
+ for (const {track,index} of upcoming) {
+  const identity = track.queueEntry ? "entry:" + track.queueEntry : "track:" + track.id;
+  const occurrence = occurrences.get(identity) || 0;
+  occurrences.set(identity, occurrence + 1);
+  const row = queueRow(ui, track, index, list);
+  row.dataset.queueKey = identity + ':' + occurrence;
+  list.append(row);
+ }
  if(!upcoming.length){
   const empty=document.createElement('p');empty.className='queue-empty';empty.textContent='Очередь пуста. Добавьте треки через меню ⋯.';list.append(empty);
  }
  host.append(list);
  return list;
+}
+
+export function captureQueueRows(host) {
+ const list = host.querySelector('.queue-list');
+ if (!list?.animate || list.dataset.queueInput === 'keyboard' || matchMedia('(prefers-reduced-motion: reduce)').matches) return null;
+ const viewport = host.getBoundingClientRect();
+ if (!viewport.height || !viewport.width) return null;
+ const top = list.getBoundingClientRect().top;
+ const rows = new Map();
+ for (const row of list.children) {
+  if (!row.dataset.queueKey) continue;
+  const bounds = nearViewport(row, top, viewport) ? row.getBoundingClientRect() : null;
+  const visible = !!bounds && bounds.bottom > viewport.top && bounds.top < viewport.bottom;
+  rows.set(row.dataset.queueKey, { row, bounds, visible });
+ }
+ return rows;
+}
+
+function nearViewport(row, listTop, viewport) {
+ const rowTop = listTop + row.offsetTop;
+ const rowHeight = row.offsetHeight;
+ return rowTop + rowHeight * 2 > viewport.top && rowTop - rowHeight < viewport.bottom;
+}
+
+export function animateQueueRows(list, host, previous) {
+ if (!previous) return;
+ const viewport = host.getBoundingClientRect();
+ const top = list.getBoundingClientRect().top;
+ const easing = getComputedStyle(document.documentElement).getPropertyValue("--ease-out").trim();
+ const options = { duration: 160, easing: easing || "cubic-bezier(.23, 1, .32, 1)" };
+ const retained = new Set();
+ const upcoming = [];
+ for (const row of list.children) {
+  const key = row.dataset.queueKey;
+  if (!key) continue;
+  retained.add(key);
+  if (!nearViewport(row, top, viewport)) continue;
+  const bounds = row.getBoundingClientRect();
+  if (bounds.bottom <= viewport.top || bounds.top >= viewport.bottom) continue;
+  const before = previous.get(key);
+  if (!before) upcoming.push([row, [{ opacity: .4, transform: "translateY(5px)" }, { opacity: 1, transform: "none" }]]);
+  else if (before.visible && Math.abs(before.bounds.top - bounds.top) >= 1) {
+   const offset = before.bounds.top - bounds.top;
+   upcoming.push([row, [{ transform: "translateY(" + offset + "px)" }, { transform: "none" }]]);
+  }
+ }
+ for (const [row, frames] of upcoming) row.animate(frames, options);
+ for (const [key, before] of previous) {
+  if (retained.has(key) || !before.visible) continue;
+  const ghost = before.row.cloneNode(true);
+  delete ghost.dataset.queueKey;
+  delete ghost.dataset.queueIdx;
+  ghost.classList.add('queue-exit');
+  ghost.setAttribute('aria-hidden', 'true');
+  ghost.inert = true;
+  for (const button of ghost.querySelectorAll('button')) button.tabIndex = -1;
+  ghost.style.top = (before.bounds.top - top) + 'px';
+  list.prepend(ghost);
+  const exit = ghost.animate([{ opacity: 1 }, { opacity: 0 }], { ...options, duration: 120 });
+  exit.onfinish = exit.oncancel = () => ghost.remove();
+ }
 }
 
 function queueRow(ui,track,index,list){
@@ -25,6 +94,7 @@ function queueRow(ui,track,index,list){
   item.querySelector('.queue-item-remove').onclick=()=>player.removeFromQueue(index);
   bindDrag(list,item,item.querySelector('.queue-drag'),(to,keyboard)=>{
    const host=list.parentElement;
+   if (keyboard) list.dataset.queueInput = 'keyboard';
    player.moveUpcomingTrack(index,to);
    if(keyboard&&host)host.querySelector(`[data-queue-idx="${to}"] .queue-drag`)?.focus({preventScroll:true});
   });
@@ -34,7 +104,7 @@ function queueRow(ui,track,index,list){
 
 function bindDrag(list,item,handle,commit){
  let drag=null;
- const rows=()=>[...list.children];
+ const rows=()=>[...list.children].filter(row=>row.dataset.queueKey);
  const animate=(before,row)=>{
   row.reorderAnimation?.cancel();
   const dy=before-row.getBoundingClientRect().top;
@@ -83,8 +153,11 @@ function bindDrag(list,item,handle,commit){
   const destination=rows().indexOf(item),original=order.indexOf(item),target=Number(order[destination]?.dataset.queueIdx);
   if(handle.hasPointerCapture(pointer))handle.releasePointerCapture(pointer);
   item.classList.remove('dragging');list.classList.remove('reordering');item.style.transform='';
-  if(destination!==original)reorder(original);
-  if(apply&&destination!==original)commit(target,false);
+  if(destination!==original){
+   if(apply)commit(target,false);
+   // A rejected or redundant player mutation leaves the current list mounted.
+   if(list.isConnected)reorder(original);
+  }
  };
  handle.onpointerup=e=>{if(e.pointerId===drag?.pointer)finish(true);};
  handle.onpointercancel=handle.onlostpointercapture=()=>finish(false);
@@ -104,15 +177,17 @@ export function renderRightQueue(){
  const signature=JSON.stringify([player.currentTrack?.id,player.currentTrack?.title,player.currentTrack?.artist,player.currentTrack?.pictureUrl,player.queueIndex,upcoming.map(({track,index})=>[index,track.id,track.queueEntry,track.title,track.artist,track.pictureUrl])]);
  if(container.dataset.queueSignature!==signature||!container.querySelector('.queue-list')){
   container.dataset.queueSignature=signature;
-  const scroll=container.scrollTop;retainArtwork(container);container.replaceChildren();
+  const scroll=container.scrollTop, previous=captureQueueRows(container);
+  retainArtwork(container);container.replaceChildren();
   if(player.currentTrack){
    const heading=document.createElement('h3');heading.className='queue-section-title';heading.textContent='Сейчас играет';container.append(heading,queueRow(this,player.currentTrack,player.queueIndex));
   }
-  renderQueueList(this,container,upcoming);
+  const list=renderQueueList(this,container,upcoming);
   const controls=document.createElement('div');controls.className='queue-controls';controls.innerHTML=`<button class="queue-shuffle">${icons.shuffle}<span>Перемешать</span></button><button class="queue-repeat" aria-label="Повтор">${icons.repeat}<span>Повтор</span></button>`;
   controls.querySelector('.queue-shuffle').onclick=()=>{player.toggleShuffle();this.renderRightQueue();};
   controls.querySelector('.queue-repeat').onclick=()=>{player.toggleRepeat();this.renderRightQueue();};
   container.append(controls);container.scrollTop=scroll;
+  animateQueueRows(list,container,previous);
  }
  const toggle=container.querySelector('.queue-current-toggle');
  if(toggle){const playing=String(player.isPlaying);if(toggle.dataset.playing!==playing)toggle.innerHTML=player.isPlaying?icons.pause:icons.play;toggle.dataset.playing=playing;toggle.setAttribute('aria-label',player.isPlaying?'Пауза':'Воспроизвести');}

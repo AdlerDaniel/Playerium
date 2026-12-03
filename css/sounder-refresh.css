@@ -129,6 +129,7 @@ button[aria-pressed="true"] .repeat-glyph { stroke-width:2.2; }
 #mobileFullscreenPlayer .next-song-card.has-artwork strong,#mobileFullscreenPlayer .next-song-card.has-artwork small,#mobileFullscreenPlayer .next-song-card.has-artwork>span:nth-child(2)>span { color:white; }
 
 .queue-list { position:relative; }
+.queue-list .queue-item.queue-exit { position:absolute;left:0;right:0;pointer-events:none; }
 .queue-item .queue-item-info,.lyrics-player .queue-item .queue-item-info { display:flex;flex-direction:column;align-items:stretch;justify-content:center;text-align:left;min-height:44px;padding:0; }
 .queue-item .queue-item-title,.queue-item .queue-item-artist { display:block; }
 .queue-item .queue-drag,.queue-item .queue-item-remove,.queue-item .queue-current-toggle { width:44px;flex:0 0 44px;min-width:0;min-height:44px; }
@@ -157,4 +158,15 @@ button[aria-pressed="true"] .repeat-glyph { stroke-width:2.2; }
 .is-mobile .mobile-album-controls button,
 .is-mobile .mobile-album-controls .collection-shuffle[aria-pressed="true"] {
  color:var(--sp-green)!important;background:transparent!important;box-shadow:none;
+}
+
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+ .artwork-spotlight:not(.art-generating):not(.cover-loading) { position:relative; }
+ .artwork-spotlight:not(.art-generating):not(.cover-loading)::after {
+  content:'';position:absolute;top:0;left:0;width:160px;height:160px;
+  border-radius:50%;background:radial-gradient(circle, var(--sp-green), transparent 68%);
+  transform:translate(var(--spotlight-x,0px),var(--spotlight-y,0px)) translate(-50%,-50%);
+  opacity:0;transition:opacity 140ms var(--ease-out);pointer-events:none;
+ }
+ .artwork-spotlight.spotlight-visible:not(.art-generating):not(.cover-loading)::after { opacity:.24; }
 }

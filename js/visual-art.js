@@ -1,4 +1,5 @@
 import {mountCover,resizeArtwork} from './artwork.js';
+import {bindArtworkSpotlight} from './artwork-spotlight.js';
 import {artistKey} from './music-match.js';
 import {catalogArtists} from './music-artists.js';
 import {enabled} from './visual-features.js';
@@ -17,7 +18,7 @@ export function mountPlaylistArt(host,playlist,tracks=[]){
  if(['custom','generated'].includes(playlist?.coverType)&&playlist.coverUrl){delete host.dataset.playlistArt;mountCover(host,{pictureUrl:playlist.coverUrl},true);return;}
  const covers=[...new Map(tracks.filter(t=>t.pictureUrl).map(t=>[t.pictureUrl,t])).values()].slice(0,4);
  const signature=JSON.stringify([playlist?.coverType,playlist?.name,covers.map(t=>t.pictureUrl)]);if(host.dataset.playlistArt===signature&&host.childElementCount)return;host.dataset.playlistArt=signature;
- host.replaceChildren();host.classList.remove('cover-loading','cover-placeholder');host.dataset.coverIdentity='';host.coverGeneration=(host.coverGeneration||0)+1;
+ host.replaceChildren();host.classList.remove('cover-loading','cover-placeholder','cover-revealing');host.dataset.coverIdentity='';host.coverGeneration=(host.coverGeneration||0)+1;
  if(playlist?.coverType==='text'||covers.length<2){const tile=document.createElement('span');tile.className='playlist-letter-art';tile.textContent=(playlist?.name||'Музыка').slice(0,32);tile.dataset.monogram=(playlist?.name||'Музыка').split(/\s+/).slice(0,2).map(s=>s[0]).join('').toLocaleUpperCase();host.append(tile);return;}
  const grid=document.createElement('span');grid.className='playlist-mosaic';for(let i=0;i<4;i++){const cell=document.createElement('span');mountCover(cell,covers[i%covers.length],true);grid.append(cell);}host.append(grid);
 }
@@ -31,6 +32,7 @@ export async function setPlaylistArt(ui,playlist,type,file){
 }
 export function choosePlaylistFile(ui,playlist){const input=document.createElement('input');input.type='file';input.accept='image/png,image/jpeg,image/webp';input.hidden=true;document.body.append(input);input.onchange=async()=>{try{if(input.files[0])await setPlaylistArt(ui,playlist,'custom',input.files[0]);}catch(e){ui.showToast(e.message,'error');}finally{input.remove();}};input.addEventListener('cancel',()=>input.remove());input.click();}
 export function bindPlaylistCover(ui,host,playlist){
+ if(!ui.isMobile)bindArtworkSpotlight(host);
  host.tabIndex=0;host.setAttribute('role','button');host.setAttribute('aria-label','Изменить обложку: '+playlist.name);host.title='Загрузить свою обложку';
  if(playlist.special==='added'){
   if(ui.isMobile){host.removeAttribute('role');host.removeAttribute('tabindex');host.removeAttribute('aria-label');host.removeAttribute('title');return;}

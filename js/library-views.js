@@ -1,4 +1,5 @@
 import {renderLibrary} from './library-view.js';
+import {bindArtworkSpotlight} from './artwork-spotlight.js';
 import {renderArtistProfile} from './artist-profile.js';
 import {mountCover,retainArtwork} from './artwork.js';
 import {collectionMenu,editPlaylist} from './collection-menu.js';
@@ -18,7 +19,7 @@ export function renderSidebar() {
  const scroll=list.scrollLeft;retainArtwork(list);list.replaceChildren();
  const items=[{art:addedArtwork(this.library),tracks:this.library.getTracks(),name:'Добавленные',view:{type:'allTracks',title:'Добавленные'}},...this.library.getPlaylists().filter(p=>!p.isFolderPlaylist).sort((a,b)=>(a.createdAt||0)-(b.createdAt||0)||a.id.localeCompare(b.id)).map(p=>({art:p,tracks:this.library.getPlaylistTracks(p.id),name:p.name,view:{type:'playlist',id:p.id,title:p.name}}))];
  for(const item of items){const button=document.createElement('button');button.className='sidebar-item library-album';button.dataset.playlistId=item.art.id;button.setAttribute('aria-label',item.name);button.title=item.name;button.setAttribute('aria-current',String(this.currentView.type===item.view.type&&this.currentView.id===item.view.id));
-  const cover=document.createElement('span');cover.className='item-thumb';cover.setAttribute('aria-hidden','true');mountPlaylistArt(cover,item.art,item.tracks);const placeholder=cover.querySelector('.playlist-letter-art');if(placeholder)placeholder.innerHTML=icons.music;button.append(cover);button.onclick=()=>this.navigateTo(item.view);
+  const cover=document.createElement('span');cover.className='item-thumb';cover.setAttribute('aria-hidden','true');mountPlaylistArt(cover,item.art,item.tracks);const placeholder=cover.querySelector('.playlist-letter-art');if(placeholder)placeholder.innerHTML=icons.music;button.append(cover);bindArtworkSpotlight(button);button.onclick=()=>this.navigateTo(item.view);
   button.oncontextmenu=e=>{e.preventDefault();collectionMenu(this,{playlist:item.view.type==='playlist'?item.art:null,tracks:item.tracks,anchor:button});};list.append(button);
  }list.scrollLeft=scroll;
 }

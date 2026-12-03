@@ -164,3 +164,73 @@ test('mobile playlist begins with one back button and uses the theme accent for 
  });
  for(const [more,play,accent] of fills)expect([more,play]).toEqual([accent,accent]);
 });
+
+test('desktop artwork replaces its skeleton after decode and spotlight follows the mouse',async({page})=>{
+ await prepare(page,false);
+ const coverUrl='https://artwork.playerium.test/added.png';
+ let show;const pending=new Promise(resolve=>{show=resolve;});
+ await page.route(coverUrl,async route=>{await pending;await route.fulfill({path:'assets/icon.png',contentType:'image/png'});});
+ try{
+  await page.evaluate(url=>{
+   const {library,ui}=window.playerApp;
+   Object.assign(library.addedArtwork,{coverType:'custom',coverUrl:url,updatedAt:Date.now()});
+   ui.renderSidebar();
+  },coverUrl);
+  const album=page.locator('.library-album[aria-label=Добавленные]');
+  const cover=album.locator('.item-thumb');
+  await expect(cover).toHaveClass(/cover-loading/);
+  await cover.evaluate(el=>{
+   window.coverReveal=new Promise(resolve=>{
+    const observer=new MutationObserver(()=>{
+     if(!el.classList.contains('cover-revealing'))return;
+     observer.disconnect();resolve(el.querySelector('img').getAnimations().length);
+    });
+    observer.observe(el,{attributes:true,attributeFilter:['class']});
+   });
+  });
+  show();
+  expect(await page.evaluate(()=>window.coverReveal)).toBe(1);
+  await expect(cover).not.toHaveClass(/cover-loading|cover-revealing/);
+  expect(await cover.locator('img').evaluate(image=>image.naturalWidth)).toBeGreaterThan(0);
+  await album.hover({position:{x:12,y:12}});
+  await expect(album).toHaveClass(/spotlight-visible/);
+  const offset=()=>album.evaluate(el=>parseFloat(el.style.getPropertyValue('--spotlight-x')));
+  expect(await offset()).toBeCloseTo(12,0);
+  await album.hover({position:{x:26,y:12}});
+  await expect.poll(offset).toBeCloseTo(26,0);
+  await page.mouse.move(0,0);
+  await expect(album).not.toHaveClass(/spotlight-visible/);
+  await page.emulateMedia({reducedMotion:'reduce'});
+  await album.hover();
+  await expect(album).not.toHaveClass(/spotlight-visible/);
+ }finally{show();}
+});
+
+for(const mobile of [false,true])test('queue animates visible additions and removals while retaining playback ('+(mobile?'phone':'desktop')+')',async({page})=>{
+ await prepare(page,mobile);
+ const state=await page.evaluate(()=>{
+  const {player,ui,library}=window.playerApp;
+  player.queue=library.getTracks();
+  player.originalQueue=player.queue.slice();
+  player.queueIndex=0;player.currentTrack=player.queue[0];
+  ui.openRightPanel('queue');
+  const host=document.getElementById('rightPanelContent');
+  const original=player.currentTrack.id;
+  player.addToQueue({...player.currentTrack,id:'new-entry',title:'New entry'});
+  const added=[...host.querySelectorAll('[data-queue-key]')].find(row=>row.querySelector('.queue-item-title').textContent==='New entry');
+  const animated=added.getAnimations().length;
+  player.removeFromQueue(Number(added.dataset.queueIdx));
+  const exit=host.querySelector('.queue-exit');
+  return {animated,exit:exit?.getAttribute('aria-hidden'),playingSame:player.currentTrack.id===original};
+ });
+ expect(state).toEqual({animated:1,exit:'true',playingSame:true});
+ await expect(page.locator('.queue-exit')).toHaveCount(0);
+ await expect(page.locator('#rightPanelContent [data-queue-key]')).toHaveCount(2);
+ await page.emulateMedia({reducedMotion:'reduce'});
+ const animations=await page.evaluate(()=>{
+  const {player}=window.playerApp;
+  player.addToQueue({...player.currentTrack,id:'reduced-entry',title:'Reduced entry'});
+  return [...document.querySelectorAll('#rightPanelContent [data-queue-key]')].flatMap(row=>row.getAnimations()).length;
+ });
+ expect(animations).toBe(0);
+});
