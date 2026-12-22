@@ -4,9 +4,18 @@ async function prepare(page,mobile){await page.setViewportSize(mobile?{width:390
 for(const mobile of [false,true])test(`visual experiment resumes, configures home, keeps waveform off and has working cinema controls (${mobile?'phone':'PC'})`,async({page})=>{
  const errors=[];page.on('pageerror',e=>errors.push(e.message));await prepare(page,mobile);
  await page.evaluate(async()=>{const a=window.playerApp;await a.player.playTrack(a.library.getTracks()[0],0,a.library.getTracks(),{type:'allTracks',title:'Добавленные'});a.ui.navigateTo({type:'home'});});
- await expect(page.locator('.continue-card')).toContainText('Signal');await expect(page.locator('.continue-play')).toHaveAttribute('aria-label','Пауза');await page.locator('.continue-play').click();await page.waitForFunction(()=>!window.playerApp.player.isPlaying);
-  if(mobile){await expect(page.locator('.home-customize')).toHaveCount(0);await page.evaluate(()=>{localStorage.setItem('playerium_visual_home',JSON.stringify({order:['artists','recent'],hidden:['recent']}));window.playerApp.ui.experience.arrangeHome();});await expect(page.locator('[data-home-section="recent"]')).toBeVisible();}
-  else {await page.locator('.home-customize').click();await page.getByRole('menuitem',{name:'Недавно добавленные',exact:true}).click();await expect(page.locator('[data-home-section="recent"]')).toBeHidden();}
+  if(mobile){
+   await expect(page.locator('.mobile-library-view')).toBeVisible();
+   await expect(page.locator('.continue-card,.home-customize')).toHaveCount(0);
+   await expect(page.locator('#mobileMiniTitle')).toHaveText('Signal');
+   await page.locator('#mobileMiniPlayPause').click();
+  }else{
+   await expect(page.locator('.continue-card')).toContainText('Signal');
+   await expect(page.locator('.continue-play')).toHaveAttribute('aria-label','Пауза');
+   await page.locator('.continue-play').click();
+   await page.locator('.home-customize').click();await page.getByRole('menuitem',{name:'Недавно добавленные',exact:true}).click();await expect(page.locator('[data-home-section="recent"]')).toBeHidden();
+  }
+  await page.waitForFunction(()=>!window.playerApp.player.isPlaying);
  await page.evaluate(()=>window.playerApp.ui.experience.openCinema());await expect(page.locator('.cinema-player')).toBeVisible();await expect(page.locator('.cinema-player .audio-waveform')).toBeHidden();await expect(page.locator('.playback-device-button')).toHaveCount(0);
   await expect(page.locator('.cinema-player .audio-waveform')).toHaveCount(0);
  await page.locator('.cinema-seek').fill('65');await page.locator('.cinema-seek').dispatchEvent('change');expect(await page.evaluate(()=>window.playerApp.player.getCurrentTime())).toBeCloseTo(5.2,1);
@@ -28,7 +37,7 @@ test('playlist collage and uploaded cover persist; only an exact artist match in
  expect(result).toEqual({cells:4,custom:true,correct:true,wrong:false,stored:true});
 });
 
-for(const mobile of [false,true])test(`native shuffle updates the next card and queue without changing the playing song (${mobile?'phone':'PC'})`,async({page})=>{
+for(const mobile of [false,true])test(`native shuffle updates the queue without changing the playing song (${mobile?'phone':'PC'})`,async({page})=>{
  const errors=[];page.on('pageerror',e=>errors.push(e.message));await prepare(page,mobile);
  await page.evaluate((mobile)=>{
   const app=window.playerApp,p=app.player,tracks=app.library.getTracks();
@@ -41,12 +50,15 @@ for(const mobile of [false,true])test(`native shuffle updates the next card and 
   if(mobile)app.ui.experience.openCinema();else app.ui.openRightPanel('queue');
  },mobile);
   const host=mobile?'.lyrics-queue-list':'#rightPanelContent';
-  if(mobile){await page.getByRole('tab',{name:'Очередь',exact:true}).click();await expect(page.locator(host+' .queue-list .queue-item-title')).toHaveText(['Third','Second']);}
-  else await expect(page.locator(host+' .next-song-card strong')).toHaveText('Third');
- if(!mobile)await expect(page.locator('.queue-list .queue-item-title')).toHaveText(['Third','Second']);
+  if(mobile)await page.getByRole('tab',{name:'Очередь',exact:true}).click();
+  const queue=page.locator(host);
+  await expect(queue.getByRole('heading',{name:'Далее',exact:true})).toBeVisible();
+  await expect(queue.locator('.next-song-card')).toHaveCount(0);
+  await expect(queue.locator('.queue-list .queue-item-title')).toHaveText(['Third','Second']);
  await page.evaluate(()=>window.playerApp.player.applyNativeState({...window.nativeFixtureState,playbackOrder:[0,1,2]}));
-  if(mobile)await expect(page.locator(host+' .queue-list .queue-item-title')).toHaveText(['Second','Third']);else await expect(page.locator(host+' .next-song-card strong')).toHaveText('Second');
- if(!mobile)await expect(page.locator('.queue-list .queue-item-title')).toHaveText(['Second','Third']);
-  if(mobile){await page.locator(host+' .queue-list .queue-item-info').first().click();expect(await page.evaluate(()=>window.lastNativeCommand)).toBe('select');expect(await page.evaluate(()=>window.lastNativeIndex)).toBe(1);}else{await page.locator(host+' .next-song-card').click();expect(await page.evaluate(()=>window.lastNativeCommand)).toBe('next');}
+  await expect(queue.locator('.queue-list .queue-item-title')).toHaveText(['Second','Third']);
+  await queue.locator('.queue-list .queue-item-info').first().click();
+  expect(await page.evaluate(()=>window.lastNativeCommand)).toBe('select');
+  expect(await page.evaluate(()=>window.lastNativeIndex)).toBe(1);
  expect(errors).toEqual([]);
 });

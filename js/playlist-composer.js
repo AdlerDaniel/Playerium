@@ -1,12 +1,14 @@
 import {mountCover} from './artwork.js';
 import {icons} from './design-icons.js';
-import {addPlaylistTracks,persistPlaylist} from './playlist-actions.js';
+import {addPlaylistTracks} from './playlist-actions.js';
 
 export async function reorderPlaylist(ui,playlist,ids,beforeId=null){
-  const live=ui.library.getPlaylistById(playlist.id);if(!live)return;
-  const moving=[...new Set(ids)].filter(id=>live.trackIds.includes(id));if(!moving.length||moving.includes(beforeId))return;
-  const rest=live.trackIds.filter(id=>!moving.includes(id)),at=beforeId?rest.indexOf(beforeId):-1;rest.splice(at<0?rest.length:at,0,...moving);
-  live.trackIds=rest;live.manualOrder=true;ui.tableSortExplicit=false;await persistPlaylist(ui,live);ui.refreshCurrentView();
+  await ui.library.changePlaylist(playlist.id,live=>{
+    const moving=[...new Set(ids)].filter(id=>live.trackIds.includes(id));if(!moving.length||moving.includes(beforeId))return;
+    const rest=live.trackIds.filter(id=>!moving.includes(id)),at=beforeId?rest.indexOf(beforeId):-1;rest.splice(at<0?rest.length:at,0,...moving);
+    return {...live,trackIds:rest,manualOrder:true};
+  });
+  ui.tableSortExplicit=false;ui.refreshCurrentView();
 }
 
 export function installPlaylistDrop(ui,table,playlist){
@@ -17,7 +19,7 @@ export function installPlaylistDrop(ui,table,playlist){
     const raw=e.dataTransfer.getData('application/x-playerium-tracks');if(!raw)return;e.preventDefault();e.stopPropagation();table.querySelector('.playlist-drop-target')?.classList.remove('playlist-drop-target');
     try{const ids=JSON.parse(raw);if(!Array.isArray(ids)||ids.length>10000||ids.some(id=>typeof id!=='string'))return;const before=e.target.closest('.track-row')?.dataset.trackId||null;
       if(e.dataTransfer.getData('application/x-playerium-playlist')===playlist.id)await reorderPlaylist(ui,playlist,ids,before);
-      else {const tracks=ids.map(id=>ui.library.getTrackById(id)||ui.interfaceTracks?.get(id)).filter(Boolean),count=await addPlaylistTracks(ui,playlist,tracks,before);const live=ui.library.getPlaylistById(playlist.id);if(live){live.manualOrder=true;await persistPlaylist(ui,live);}ui.tableSortExplicit=false;ui.refreshCurrentView();ui.showToast(count?`Добавлено: ${count}`:'Эти песни уже в плейлисте');}
+      else {const tracks=ids.map(id=>ui.library.getTrackById(id)||ui.interfaceTracks?.get(id)).filter(Boolean),count=await addPlaylistTracks(ui,playlist,tracks,before,true);ui.tableSortExplicit=false;ui.refreshCurrentView();ui.showToast(count?`Добавлено: ${count}`:'Эти песни уже в плейлисте');}
     }catch(error){ui.showToast(error.message,'error');}
   });
   table.addEventListener('keydown',async e=>{if(!(e.ctrlKey||e.metaKey)||!e.shiftKey||!['ArrowUp','ArrowDown'].includes(e.key))return;const row=e.target.closest('.track-row');if(!row)return;e.preventDefault();e.stopImmediatePropagation();const live=ui.library.getPlaylistById(playlist.id),at=live?.trackIds.indexOf(row.dataset.trackId);if(at===undefined||at<0)return;const target=at+(e.key==='ArrowUp'?-1:1);if(target<0||target>=live.trackIds.length)return;const before=e.key==='ArrowUp'?live.trackIds[target]:live.trackIds[target+1]||null;await reorderPlaylist(ui,live,[row.dataset.trackId],before);document.querySelector(`[data-track-id="${CSS.escape(row.dataset.trackId)}"]`)?.focus({preventScroll:true});},true);
@@ -40,7 +42,7 @@ export function enhancePlaylistComposer(ui){
         row.ondragstart=e=>{e.dataTransfer.setData('application/x-playerium-tracks',JSON.stringify([track.id]));e.dataTransfer.effectAllowed='copy';};results.append(row);
       }
     };
-    const search=()=>{const query=input.value.trim(),version=++revision;ui.composerQuery=input.value;if(!query){render(ui.library.getTracks().filter(t=>!playlist.trackIds.includes(t.id)),false,null);return;}ui.music.schedule(query,(tracks,busy,error)=>{if(version===revision)render(tracks,busy,error);});};
-    input.value=ui.composerQuery||'';input.oninput=search;input.onkeydown=e=>{if(e.key==='Escape'){e.stopPropagation();ui.composingPlaylist=null;mount();add.focus();}};search();
+    const search=()=>{const query=input.value.trim(),version=++revision;ui.composerQuery=input.value;if(!query){ui.music.cancelSearch?.();render(ui.library.getTracks().filter(t=>!playlist.trackIds.includes(t.id)),false,null);return;}ui.music.schedule(query,(tracks,busy,error)=>{if(version===revision)render(tracks,busy,error);});};
+    input.value=ui.composerQuery||'';input.oninput=search;input.onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing)ui.music.submitSearch?.();if(e.key==='Escape'){ui.music.cancelSearch?.();e.stopPropagation();ui.composingPlaylist=null;mount();add.focus();}};search();
   };mount();
 }

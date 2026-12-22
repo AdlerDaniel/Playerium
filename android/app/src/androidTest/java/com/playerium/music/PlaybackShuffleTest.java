@@ -5,6 +5,13 @@ import java.util.*;
 import static org.junit.Assert.*;
 
 public class PlaybackShuffleTest {
+    @Test public void smartKeepsCurrentAndDefersRecentAndDuplicateTracks(){
+        for(int i=0;i<100;i++){
+            int[] order=PlaybackShuffle.smart(new String[]{"a","b","c","b","d"},0,new Random(i),Arrays.asList("a","c","d"));
+            assertEquals(0,order[0]);assertTrue(order[1]==1||order[1]==3);
+            assertEquals(4,order[2]);assertEquals(2,order[3]);assertEquals(4,order[1]+order[4]);
+        }
+    }
     @Test public void everyEntryOccursOnceAndTheCurrentOccurrenceStaysFirst(){
         Random random=new Random(7091);
         for(int size:new int[]{0,1,2,17,5000})for(int current:new int[]{-1,0,size/2,size-1}){

@@ -98,7 +98,25 @@ button[aria-pressed="true"] .repeat-glyph { stroke-width:2.2; }
 
 .interface-refresh.is-mobile[data-view] .mobile-album-header { display:grid;grid-template-columns:minmax(0,1fr);align-items:center;justify-items:center;min-height:0;padding-top:var(--sp-mobile-safe-top);padding-bottom:0;gap:14px;background:none; }
 .mobile-album-heading { display:grid;grid-template-columns:44px minmax(0,1fr) 44px;align-items:center;justify-self:stretch;gap:4px;min-width:0; }
-.interface-refresh .mobile-album-heading .view-title { grid-column:2;text-align:center;margin:0;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:22px;font-weight:700; }
+.interface-refresh .mobile-album-heading .view-title {
+ grid-column:2;
+ text-align:center;
+ margin:0;
+ min-width:0;
+ font-size:clamp(18px, 5vw, 22px);
+ font-weight:700;
+}
+
+.interface-refresh.is-mobile :is(.mobile-album-heading .view-title, .mobile-fs-track-title) {
+ display:-webkit-box;
+ -webkit-box-orient:vertical;
+ -webkit-line-clamp:2;
+ white-space:normal;
+ word-break:normal;
+ overflow-wrap:anywhere;
+ text-wrap:balance;
+ overflow:hidden;
+}
 .mobile-album-heading button,.mobile-album-controls button { display:grid;place-items:center;width:44px;height:44px;min-width:44px;background:transparent;border:0;box-shadow:none;border-radius:8px;color:var(--sp-text-primary); }
 .mobile-album-heading svg,.mobile-album-controls svg { width:22px;height:22px; }
 .mobile-album-back svg { transform:rotate(180deg); }
@@ -129,6 +147,7 @@ button[aria-pressed="true"] .repeat-glyph { stroke-width:2.2; }
 #mobileFullscreenPlayer .next-song-card.has-artwork strong,#mobileFullscreenPlayer .next-song-card.has-artwork small,#mobileFullscreenPlayer .next-song-card.has-artwork>span:nth-child(2)>span { color:white; }
 
 .queue-list { position:relative; }
+.queue-list .queue-item.queue-exit { position:absolute;left:0;right:0;pointer-events:none; }
 .queue-item .queue-item-info,.lyrics-player .queue-item .queue-item-info { display:flex;flex-direction:column;align-items:stretch;justify-content:center;text-align:left;min-height:44px;padding:0; }
 .queue-item .queue-item-title,.queue-item .queue-item-artist { display:block; }
 .queue-item .queue-drag,.queue-item .queue-item-remove,.queue-item .queue-current-toggle { width:44px;flex:0 0 44px;min-width:0;min-height:44px; }
@@ -136,6 +155,10 @@ button[aria-pressed="true"] .repeat-glyph { stroke-width:2.2; }
 .queue-list.reordering .queue-item { transition:none; }
 .queue-list.reordering .queue-item:not(.dragging):hover { background:transparent; }
 .queue-list .queue-item.dragging { background:var(--sp-dark-700);box-shadow:0 6px 18px #0004; }
+.is-mobile .queue-section-title { margin:12px 0 6px; }
+.is-mobile .queue-item { gap:8px; padding:4px 0; }
+.is-mobile .queue-controls { margin-top:8px; padding-top:6px; }
+.is-mobile .queue-controls button { flex-direction:row; min-height:44px; padding:6px; gap:6px; }
 
 #mobileNavBar .mobile-profile { background:transparent;box-shadow:none; }
 #mobileNavBar .mobile-profile .profile-avatar { display:grid;place-items:center;width:22px;min-width:22px;height:22px;min-height:22px;border:0;border-radius:50%;background:none;box-shadow:none;color:inherit;overflow:hidden; }
@@ -157,4 +180,15 @@ button[aria-pressed="true"] .repeat-glyph { stroke-width:2.2; }
 .is-mobile .mobile-album-controls button,
 .is-mobile .mobile-album-controls .collection-shuffle[aria-pressed="true"] {
  color:var(--sp-green)!important;background:transparent!important;box-shadow:none;
+}
+
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+ .artwork-spotlight:not(.art-generating):not(.cover-loading) { position:relative; }
+ .artwork-spotlight:not(.art-generating):not(.cover-loading)::after {
+  content:'';position:absolute;top:0;left:0;width:160px;height:160px;
+  border-radius:50%;background:radial-gradient(circle, var(--sp-green), transparent 68%);
+  transform:translate(var(--spotlight-x,0px),var(--spotlight-y,0px)) translate(-50%,-50%);
+  opacity:0;transition:opacity 140ms var(--ease-out);pointer-events:none;
+ }
+ .artwork-spotlight.spotlight-visible:not(.art-generating):not(.cover-loading)::after { opacity:.24; }
 }

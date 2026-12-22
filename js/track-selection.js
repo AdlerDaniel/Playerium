@@ -1,55 +1,268 @@
 import {icons} from './design-icons.js';
-import {openPlaylistPicker,actionToast,persistPlaylist} from './playlist-actions.js';
-import {showFormDialog} from './surface-menu.js';
+import {actionToast,openPlaylistPicker} from './playlist-actions.js';
+import {openPlaylistTransfer} from './playlist-transfer.js';
+import {restorePlaylistOrder} from './playlist-membership.js';
+import {showFormDialog,showSurfaceMenu} from './surface-menu.js';
+import {formatTrackCount} from './track-count.js';
 
-export function attachTrackSelection(ui,table,tracks,playlist){
-  const key=JSON.stringify([ui.currentView?.type,ui.currentView?.id,ui.currentView?.type==='search'?ui.searchQuery:'']);
-  if(ui.trackSelection?.key!==key)ui.trackSelection={key,ids:new Set(),anchor:null};
-  const state=ui.trackSelection,all=new Set(tracks.map(t=>t.id));for(const id of state.ids)if(!all.has(id))state.ids.delete(id);
-  const chosen=()=>tracks.filter(t=>state.ids.has(t.id));
-  const bar=document.createElement('div');bar.className='track-selection-bar';bar.hidden=true;bar.setAttribute('role','toolbar');bar.setAttribute('aria-label','Действия с выбранными треками');
-  bar.innerHTML=`<strong class="selection-count"></strong><button class="selection-all">Все</button><button class="selection-save" aria-label="Добавить выбранные треки в плейлисты">${icons.plus}<span>В плейлисты</span></button><button class="selection-queue" aria-label="Добавить выбранные треки в очередь">${icons.list}<span>В очередь</span></button><button class="selection-remove" aria-label="Удалить выбранные треки">${icons.close}<span>Удалить</span></button><button class="selection-cancel" aria-label="Снять выделение">×</button>`;
-  table.prepend(bar);
-  const entry=document.createElement('button');entry.type='button';entry.className='selection-entry';entry.textContent='#';entry.title='Выделить все треки';entry.setAttribute('aria-label','Выделить все треки');table.querySelector('.th-num')?.replaceChildren(entry);
-  const sync=()=>{const list=chosen();bar.hidden=!list.length;table.classList.toggle('selecting',!!list.length);bar.querySelector('.selection-count').textContent=`Выбрано: ${list.length}`;
-    for(const row of table.querySelectorAll('.track-row')){const selected=state.ids.has(row.dataset.trackId);row.classList.toggle('track-selected',selected);row.setAttribute('aria-selected',String(selected));const box=row.querySelector('.track-select');if(box)box.checked=selected;}
-    bar.querySelector('.selection-queue').disabled=false;bar.querySelector('.selection-remove').disabled=!playlist&&!list.some(track=>!track.catalog);
-  };
-  const select=(track,{range=false,toggle=false}={})=>{
-    if(range&&state.anchor){const a=tracks.findIndex(t=>t.id===state.anchor),b=tracks.indexOf(track);if(a>=0&&b>=0)for(const t of tracks.slice(Math.min(a,b),Math.max(a,b)+1))state.ids.add(t.id);}
-    else {if(!toggle)state.ids.clear();if(toggle&&state.ids.has(track.id))state.ids.delete(track.id);else state.ids.add(track.id);state.anchor=track.id;}sync();
-  };
-  const clear=()=>{state.ids.clear();sync();};
-  entry.onclick=()=>bar.querySelector('.selection-all').click();
-  bar.querySelector('.selection-all').onclick=()=>{for(const track of tracks)state.ids.add(track.id);sync();};bar.querySelector('.selection-cancel').onclick=clear;
-  bar.querySelector('.selection-save').onclick=e=>openPlaylistPicker(ui,chosen(),e.currentTarget);
-  bar.querySelector('.selection-queue').onclick=async()=>{try{const saved=[];for(const t of chosen())saved.push(t.catalog?await ui.music.ensureTrack(t):t);ui.player.addTracksToQueue(saved);ui.showToast(`Добавлено в очередь: ${chosen().length}`);clear();}catch(error){ui.showToast(error.message,'error');}};
-  bar.querySelector('.selection-remove').onclick=async()=>{
-    const list=chosen().filter(track=>playlist||!track.catalog),ids=new Set(list.map(t=>t.id));if(!list.length)return;
-    if(playlist){
-      const live=ui.library.getPlaylistById(playlist.id);if(!live)return;const previous=[...live.trackIds];live.trackIds=live.trackIds.filter(id=>!ids.has(id));await persistPlaylist(ui,live);clear();ui.refreshCurrentView();
-      actionToast(ui,{message:`Удалено из плейлиста: ${list.length}`,onAction:async()=>{
-        const current=ui.library.getPlaylistById(playlist.id);if(!current)return;
-        for(let i=0;i<previous.length;i++){const id=previous[i];if(!ids.has(id)||current.trackIds.includes(id)||!ui.library.getTrackById(id))continue;const next=previous.slice(i+1).find(n=>current.trackIds.includes(n)),at=next?current.trackIds.indexOf(next):current.trackIds.length;current.trackIds.splice(at,0,id);}
-        await persistPlaylist(ui,current);ui.refreshCurrentView();
-      }});return;
+export function attachTrackSelection(ui, table, tracks, playlist) {
+  const view = ui.currentView;
+  const key = JSON.stringify([view.type, view.id, view.type === 'search' ? ui.searchQuery : '']);
+  const eligible = view.type === 'allTracks' || (view.type === 'playlist' && playlist && !playlist.isFolderPlaylist);
+  const sourceId = eligible ? playlist?.id : undefined;
+  if (ui.trackSelection?.key !== key) ui.trackSelection = {key, active:false, ids:new Set(), anchor:null};
+  const state = ui.trackSelection;
+  const indices = new Map(tracks.map((track, index) => [track.id, index]));
+  for (const id of state.ids) if (!indices.has(id)) state.ids.delete(id);
+  const chosen = () => tracks.filter(track => state.ids.has(track.id));
+
+  const header = table.querySelector('.track-table-header');
+  const top = document.createElement('div');
+  top.className = 'track-table-tools';
+  header.before(top);
+  const mobileHeader = document.createElement('div');
+  mobileHeader.className = 'track-selection-mobile-entry';
+  mobileHeader.innerHTML = '<span>Треки</span><button type="button">Выбрать</button>';
+  const bar = document.createElement('div');
+  bar.className = 'track-selection-bar';
+  bar.setAttribute('role','group');
+  bar.setAttribute('aria-label','Действия с выбранными треками');
+  bar.innerHTML = `
+    <strong class="selection-count" role="status"></strong>
+    <button type="button" class="selection-save">В плейлист</button>
+    <button type="button" class="selection-cancel" aria-label="Закрыть выделение">${icons.close}</button>`;
+  top.append(header, mobileHeader, bar);
+  table.classList.toggle('transfer-track-table', !!eligible);
+
+  const primary = bar.querySelector('.selection-save');
+  const cancel = bar.querySelector('.selection-cancel');
+  const count = bar.querySelector('.selection-count');
+  const entry = document.createElement('button');
+  entry.type = 'button';
+  entry.className = 'selection-entry';
+  entry.textContent = '#';
+  entry.title = 'Выделить все треки';
+  entry.setAttribute('aria-label', entry.title);
+  header.querySelector('.th-num').replaceChildren(entry);
+
+  function syncRow(row) {
+    const selected = state.ids.has(row.dataset.trackId);
+    row.classList.toggle('track-selected', selected);
+    if (state.active) row.setAttribute('aria-selected', String(selected));
+    else row.removeAttribute('aria-selected');
+    row.querySelector('.track-select').checked = selected;
+  }
+  function sync() {
+    bar.hidden = !state.active;
+    header.inert = mobileHeader.inert = state.active;
+    table.classList.toggle('selecting', state.active);
+    count.textContent = `Выбрано: ${state.ids.size}`;
+    primary.disabled = !state.ids.size;
+    for (const row of table.querySelectorAll('.track-row')) syncRow(row);
+  }
+  function start(trackId) {
+    state.active = true;
+    if (indices.has(trackId)) {
+      state.ids.add(trackId);
+      state.anchor = trackId;
     }
-    if(!await showFormDialog(ui,{title:`Удалить треки (${list.length})?`,message:'Треки будут удалены из медиатеки, файлов и синхронизированных устройств. Действие можно отменить в течение 8 секунд.',confirm:'Удалить',danger:true}))return;
-    ui.pendingTrackRemoval||=new Set();for(const id of ids)ui.pendingTrackRemoval.add(id);clear();ui.refreshCurrentView();
-    const restore=()=>{for(const id of ids)ui.pendingTrackRemoval.delete(id);ui.refreshCurrentView();};
-    actionToast(ui,{message:`Треки будут удалены: ${list.length}`,onAction:restore,onExpire:async()=>{
-      const errors=[];for(const track of list)try{if(!track.catalog&&ui.library.getTrackById(track.id))await ui.music.removeTrack(track);}catch(error){errors.push(error.message);}finally{ui.pendingTrackRemoval.delete(track.id);}
-      ui.refreshCurrentView();if(errors.length)ui.showToast(`Не удалось удалить ${errors.length} треков. ${errors[0]}`,'error');
-    }});
+    sync();
+  }
+  function clear(focus = true) {
+    if (!state.active) return false;
+    const active = document.activeElement;
+    state.active = false;
+    state.ids.clear();
+    state.anchor = null;
+    sync();
+    if (focus && (bar.contains(active) || active?.classList.contains('track-select'))) {
+      (active.closest('.track-row') || (ui.isMobile ? mobileHeader.lastElementChild : entry)).focus({preventScroll:true});
+    }
+    return true;
+  }
+  function select(index, range) {
+    const track = tracks[index];
+    if (!track) return;
+    state.active = true;
+    const anchor = indices.get(state.anchor);
+    if (range && anchor !== undefined) {
+      for (let i = Math.min(anchor, index); i <= Math.max(anchor, index); i++) state.ids.add(tracks[i].id);
+    } else {
+      if (!range && state.ids.has(track.id)) state.ids.delete(track.id);
+      else state.ids.add(track.id);
+      state.anchor = track.id;
+    }
+    sync();
+  }
+  function selectAll() {
+    state.active = true;
+    state.anchor ||= tracks[0].id;
+    for (const id of indices.keys()) state.ids.add(id);
+    sync();
+  }
+
+  const refresh = () => { ui.renderSidebar(); ui.refreshCurrentView(); };
+  const destination = (move, opener, list = chosen()) => {
+    if (!eligible) return openPlaylistPicker(ui, list, opener);
+    openPlaylistTransfer(ui, list.map(track => track.id), {
+      sourceId, move, opener,
+      onDone: () => {
+        clear(false);
+        requestAnimationFrame(() => {
+          if (!['BODY', 'HTML'].includes(document.activeElement?.tagName)) return;
+          const target = document.querySelector(ui.isMobile ? '.track-selection-mobile-entry button' : '.selection-entry');
+          (target || document.querySelector('.collection-more'))?.focus({preventScroll:true});
+        });
+      }
+    });
   };
-  table.addEventListener('click',e=>{const row=e.target.closest('.track-row');if(!row||e.target.closest('button')&&!e.target.closest('.track-select-wrap'))return;const track=tracks.find(t=>t.id===row.dataset.trackId);if(!track)return;
-    if(row.dataset.longSelected==='true'){delete row.dataset.longSelected;e.preventDefault();e.stopImmediatePropagation();return;}
-    if(e.target.closest('.track-select-wrap')||e.ctrlKey||e.metaKey||e.shiftKey||state.ids.size){if(!e.target.matches('.track-select'))e.preventDefault();e.stopImmediatePropagation();select(track,{range:e.shiftKey,toggle:!e.shiftKey});}
-  },true);
-  table.addEventListener('keydown',e=>{if(e.target.matches('input,textarea')&&!e.target.classList.contains('track-select'))return;const row=e.target.closest('.track-row');if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='a'){e.preventDefault();bar.querySelector('.selection-all').click();}else if(e.key==='Escape'&&state.ids.size){e.preventDefault();e.stopPropagation();clear();}else if(row&&(e.key===' '&&(state.ids.size||e.ctrlKey||e.metaKey)||e.shiftKey&&['ArrowUp','ArrowDown'].includes(e.key))){e.preventDefault();e.stopImmediatePropagation();const i=tracks.findIndex(t=>t.id===row.dataset.trackId),to=Math.max(0,Math.min(tracks.length-1,i+(e.key==='ArrowUp'?-1:e.key==='ArrowDown'?1:0)));state.anchor||=row.dataset.trackId;select(tracks[to],{range:e.shiftKey,toggle:!e.shiftKey});table.querySelector(`[data-track-id="${CSS.escape(tracks[to].id)}"]`)?.focus({preventScroll:true});}},true);
-  let hold=null,start;
-  table.addEventListener('pointerdown',e=>{clearTimeout(hold);if(e.pointerType!=='touch'||e.target.closest('button,input'))return;const row=e.target.closest('.track-row');if(!row)return;start={x:e.clientX,y:e.clientY};hold=setTimeout(()=>{if(!row.isConnected)return;const track=tracks.find(t=>t.id===row.dataset.trackId);if(track){row.dataset.longSelected='true';select(track,{toggle:true});navigator.vibrate?.(12);}},450);},{passive:true});
-  table.addEventListener('pointermove',e=>{if(start&&Math.hypot(e.clientX-start.x,e.clientY-start.y)>8)clearTimeout(hold);},{passive:true});
-  for(const name of ['pointerup','pointercancel','lostpointercapture'])table.addEventListener(name,()=>{clearTimeout(hold);start=null;});
-  table.selectionSync=sync;sync();return {sync,select,state};
+  function groupMenu(anchor, rowActions = false) {
+    if (!state.ids.size) return;
+    const items = sourceId ? [
+      {label:'Копировать в плейлист',icon:icons.list,action:()=>destination(false,anchor)},
+      {label:'Перенести в плейлист',icon:icons.arrowRight,action:()=>destination(true,anchor)}
+    ] : [
+      {label:'Добавить в плейлист',icon:icons.plus,action:()=>destination(false,anchor)}
+    ];
+    if (rowActions) {
+      items.forEach(item => {item.group = 'Плейлисты';});
+      items.push({
+        label:'Добавить в очередь',group:'Другие действия',icon:icons.queue,action:async ()=>{
+          const saved=[];
+          for (const track of chosen()) saved.push(track.catalog ? await ui.music.ensureTrack(track) : track);
+          ui.player.addTracksToQueue(saved);
+          ui.showToast(`Добавлено в очередь: ${formatTrackCount(saved.length)}`);
+          clear();
+        }
+      });
+      if (playlist || !eligible) items.push({
+        label:playlist ? 'Удалить из этого плейлиста' : 'Удалить треки',
+        group:'Другие действия',icon:icons.trash,danger:true,action:removeSelected
+      });
+    }
+    showSurfaceMenu(ui, {title:`Выбрано: ${state.ids.size}`, items, anchor});
+  }
+  async function removeSelected() {
+    const ids = chosen().filter(track => !track.catalog).map(track => track.id);
+    if (!ids.length) return;
+    if (playlist) {
+      let previous;
+      const selected = new Set(ids);
+      await ui.library.changePlaylist(playlist.id, live => {
+        previous = live.trackIds;
+        return {...live,trackIds:previous.filter(id=>!selected.has(id))};
+      });
+      if (!previous) return;
+      clear();
+      refresh();
+      actionToast(ui,{message:`Удалено из плейлиста: ${formatTrackCount(ids.length)}`,onAction:async()=>{
+        await ui.library.changePlaylist(playlist.id, live => ({
+          ...live,trackIds:restorePlaylistOrder(live.trackIds, previous, ids.filter(id=>ui.library.getTrackById(id)))
+        }));
+        refresh();
+      }});
+      return;
+    }
+    if (!await showFormDialog(ui, {
+      title:`Удалить треки (${ids.length})?`,
+      message:'Треки будут удалены из медиатеки и файлов. Действие можно отменить в течение 8 секунд.',
+      confirm:'Удалить', danger:true
+    })) return;
+    ui.pendingTrackRemoval ||= new Set();
+    ids.forEach(id=>ui.pendingTrackRemoval.add(id));
+    clear();
+    refresh();
+    const restore = () => {ids.forEach(id=>ui.pendingTrackRemoval.delete(id));refresh();};
+    actionToast(ui,{message:`Треки будут удалены: ${ids.length}`,onAction:restore,onExpire:async()=>{
+      const errors=[];
+      for (const id of ids) {
+        const track = ui.library.getTrackById(id);
+        try { if (track) await ui.music.removeTrack(track); }
+        catch (error) { errors.push(error.message); }
+        finally { ui.pendingTrackRemoval.delete(id); }
+      }
+      refresh();
+      if (errors.length) ui.showToast(`Не удалось удалить ${errors.length} треков. ${errors[0]}`,'error');
+    }});
+  }
+
+  entry.onclick = () => { selectAll(); primary.focus({preventScroll:true}); };
+  mobileHeader.lastElementChild.onclick = () => { start(); cancel.focus({preventScroll:true}); };
+  cancel.onclick = () => clear();
+  primary.onclick = () => sourceId ? groupMenu(primary) : destination(false,primary);
+  let hold = null, suppressRow = null;
+  table.addEventListener('click', event => {
+    const row = event.target.closest('.track-row');
+    if (!row) return;
+    if (suppressRow === row) {
+      suppressRow = null;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      return;
+    }
+    const modifiers = event.ctrlKey || event.metaKey || event.shiftKey;
+    if ((!state.active && !modifiers) || event.target.closest('button')) return;
+    if (!event.target.matches('.track-select')) event.preventDefault();
+    event.stopImmediatePropagation();
+    select(indices.get(row.dataset.trackId), event.shiftKey);
+  }, true);
+  table.addEventListener('keydown', event => {
+    const row = event.target.closest('.track-row');
+    if (event.target.matches('input:not(.track-select),textarea,[contenteditable="true"]')) return;
+    const multiKey = event.ctrlKey || event.metaKey;
+    if (multiKey && event.key.toLowerCase() === 'a') {
+      event.preventDefault();
+      selectAll();
+      return;
+    }
+    if (!row || event.target !== row) return;
+    const axis = event.key === 'ArrowUp' ? -1 : event.key === 'ArrowDown' ? 1 : 0;
+    if ((event.key === ' ' || event.key === 'Enter') && (state.active || multiKey) || (event.shiftKey && axis && !multiKey)) {
+      const index = indices.get(row.dataset.trackId);
+      const target = Math.max(0, Math.min(tracks.length - 1, index + axis));
+      state.anchor ||= row.dataset.trackId;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      select(target, event.shiftKey);
+      table.querySelector(`.track-row[data-track-id="${CSS.escape(tracks[target].id)}"]`)?.focus();
+    }
+  }, true);
+  const cancelHold = () => { if (hold) clearTimeout(hold.timer); hold = null; };
+  table.addEventListener('pointerdown', event => {
+    cancelHold();
+    if (event.pointerType !== 'touch') return;
+    suppressRow = null;
+    if (event.target.closest('button,input,label')) return;
+    const row = event.target.closest('.track-row');
+    if (!row) return;
+    hold = {id:event.pointerId,x:event.clientX,y:event.clientY,timer:setTimeout(()=>{
+      if (!row.isConnected) return;
+      suppressRow = row;
+      select(indices.get(row.dataset.trackId), false);
+      navigator.vibrate?.(12);
+    },450)};
+  },{passive:true});
+  table.addEventListener('pointermove', event => {
+    if (hold?.id === event.pointerId && Math.hypot(event.clientX-hold.x,event.clientY-hold.y)>8) cancelHold();
+  },{passive:true});
+  for (const type of ['pointerup','pointercancel','lostpointercapture']) table.addEventListener(type,cancelHold);
+
+  const selection = {
+    state, syncRow, start,
+    matches: playlistId => eligible && table.isConnected && sourceId === playlistId,
+    close: () => table.isConnected && clear(),
+    menu(track, anchor) {
+      if (!state.active || !state.ids.has(track.id)) return false;
+      groupMenu(anchor,true);
+      return true;
+    },
+    suppressMenu: () => !!suppressRow,
+    trackMenuOptions: eligible ? {
+      onSelect: track => start(track.id),
+      onAdd: (track, opener) => destination(false,opener,[track])
+    } : {}
+  };
+  ui.listTrackSelection = selection;
+  sync();
+  return selection;
 }

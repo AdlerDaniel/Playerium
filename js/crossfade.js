@@ -67,7 +67,7 @@ export class Crossfade {
   const old={audio:p.audio,source:p.sourceNode,gain:p.gainNode,url:p.sourceUrl};
   this.deck=null;
   p.audio=deck.audio;p.sourceNode=deck.source||null;p.gainNode=deck.gain||null;p.sourceUrl=deck.url;
-  p.currentTrack=deck.track;p.queueIndex=next.index;
+  p.currentTrack=deck.track;p.rememberPlay?.(deck.track.id);p.queueIndex=next.index;
   p.setupAudioEvents();p.applyTrackVolume();dispose(old);
   p.updateMediaSessionMetadata(deck.track);p.failedTracks.clear();
   p.onTrackChange?.(deck.track);p.onQueueChange?.(p.queue,p.queueIndex);p.publishWebTime();

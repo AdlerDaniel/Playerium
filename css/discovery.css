@@ -1,0 +1,285 @@
+/* Search uses the same semantic colours as the library and player. */
+.interface-refresh .spotify-search,.album-profile {
+  --edge:clamp(20px,2.4vw,48px);
+  padding:18px var(--edge) 52px;
+  min-width:0;
+  color:var(--sp-text-primary);
+}
+.spotify-search .search-body,.spotify-search .song-search-results,
+.spotify-search .search-main-results>section,.search-song-section .track-table {min-width:0}
+.spotify-search .discover h1 {font-size:clamp(26px,3vw,42px);letter-spacing:-.035em;margin:8px 0 24px}
+.spotify-search .find-history ,
+.spotify-search .search-card-section ,
+.spotify-search .find-topics {margin:24px 0 0}
+.spotify-search h2,.interface-refresh .spotify-search .search-card-section h2 {
+  font-size:clamp(18px,1.58vw,24px);font-weight:680;line-height:1.24;margin:0 0 14px;letter-spacing:-.025em
+}
+.find-history header {display:flex;justify-content:space-between;align-items:baseline}
+.find-history header button {font-size:13px;font-weight:600;color:var(--sp-text-secondary)}
+.find-history>div {display:flex;gap:8px;flex-wrap:wrap}
+.find-history>div button {
+  color:var(--sp-text-primary);display:inline-flex;align-items:center;gap:9px;
+  background:var(--sp-dark-800);border-radius:24px;min-height:38px;padding:8px 15px;max-width:100%;
+  font-size:14px;font-weight:550
+}
+.find-history>div button:hover {background:var(--sp-dark-700)}
+.find-history svg {width:17px;height:17px;flex:none;fill:currentColor}
+.find-history span {white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.find-topics>div {display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:14px}
+.find-topics button {
+  --h:271;position:relative;overflow:hidden;isolation:isolate;display:flex;align-items:flex-start;
+  border-radius:17px;padding:17px;min-height:clamp(108px,9vw,155px);
+  color:white;text-align:left;background:linear-gradient(125deg,hsl(var(--h) 54% 26%),hsl(calc(var(--h) + 32) 70% 59%))
+}
+.find-topics button:nth-child(2){--h:346}
+.find-topics button:nth-child(3){--h:16}
+.find-topics button:nth-child(4){--h:193}
+.find-topics button:nth-child(5){--h:150}
+.find-topics button:nth-child(6){--h:222}
+.find-topics b {font-size:clamp(15px,1.4vw,22px);line-height:1.1;max-width:100%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;text-shadow:0 2px 6px #0005}
+.find-topics i {
+  position:absolute;z-index:-1;bottom:-38%;right:-10%;width:73%;aspect-ratio:1;border-radius:50%;
+  box-shadow:0 4px 22px #13072461,inset 0 0 0 2px #ffffff12;
+  background:radial-gradient(circle,#111 0 2%,hsl(calc(var(--h) + 40) 79% 74%) 2.5% 23%,transparent 24%),
+    repeating-radial-gradient(circle,#fff1 0 1px,transparent 1px 3px),
+    conic-gradient(from 25deg,#161420,#464351,#14111e 28%,#090811 48%,#544961,#110e1c 76%,#161420);
+}
+.find-topics button:hover i {transform:translate(-5%,-8%) rotate(34deg)}
+.spotify-search .search-filter-tabs {align-items:center;gap:8px;padding:2px 0 12px;z-index:6}
+.interface-refresh .spotify-search .search-filter {min-height:36px;border-radius:24px;padding:7px 17px;font-size:14px}
+.spotify-search .song-search-status.searching {display:flex;align-items:center;position:relative;overflow:hidden;min-height:32px;margin:0 0 14px;padding-bottom:8px}
+.searching::after {content:"";position:absolute;bottom:0;left:0;width:38%;height:3px;background:linear-gradient(90deg,transparent,var(--sp-green),transparent);border-radius:10px}
+.spotify-search .search-main-results {gap:clamp(16px,2vw,32px);grid-template-columns:minmax(260px,1fr) minmax(350px,1.42fr)}
+.interface-refresh .spotify-search .search-top-card {
+  position:relative;display:flex;align-items:flex-start;justify-content:flex-end;flex-direction:column;
+  min-height:264px;gap:8px;isolation:isolate;overflow:hidden;
+  padding:22px;border-radius:22px;background:var(--sp-dark-800);background:radial-gradient(ellipse at 2% 5%,color-mix(in srgb,var(--sp-green) 28%,transparent),transparent 80%),var(--sp-dark-800)
+}
+.search-top-card::before {
+  content:"";pointer-events:none;position:absolute;right:-110px;top:-146px;width:365px;height:365px;
+  border-radius:50%;background:repeating-radial-gradient(circle,transparent 0 12px,currentColor 13px,transparent 14px 19px);opacity:.11;z-index:-1
+}
+.interface-refresh .search-top-card .search-top-cover {width:126px;height:126px;border-radius:16px;box-shadow:0 8px 24px #10072538;margin:0 0 auto}
+.interface-refresh .search-top-artist .search-top-cover {border-radius:50%}
+.interface-refresh .search-top-card h3 ,
+.interface-refresh .search-top-card p ,
+.interface-refresh .search-top-card .search-artist-open {margin:0;max-width:100%;color:inherit;line-height:1.18}
+.interface-refresh .search-top-card h3 ,
+.interface-refresh .search-top-card p {display:block;max-width:calc(100% - 60px);text-overflow:ellipsis;overflow:hidden;white-space:nowrap}
+.interface-refresh .search-top-card h3 {font-size:clamp(23px,2.15vw,36px);letter-spacing:-.035em}
+.interface-refresh .search-top-card p {font-size:14px;color:var(--sp-text-secondary)}
+.search-artist-open h3 {margin-bottom:6px!important}
+.interface-refresh .search-top-card .search-top-play ,
+.interface-refresh .search-top-card .artist-go ,
+.interface-refresh .search-top-card .best-save {
+  position:absolute;right:20px;bottom:20px;display:grid;place-items:center;
+  opacity:1;transform:none;width:46px;height:46px;border-radius:50%;background:var(--sp-green);color:var(--sp-on-accent)
+}
+.interface-refresh .search-top-card .best-save {top:18px;bottom:auto;background:var(--sp-dark-900);color:var(--sp-text-primary);width:40px;height:40px}
+.interface-refresh .search-top-card button svg {width:23px;height:23px;fill:currentColor}
+.interface-refresh .search-top-card .artist-go svg ,
+.interface-refresh .search-top-card .best-save svg {fill:none}
+.interface-refresh .search-top-card button:hover {filter:brightness(1.09)}
+.spotify-search .search-compact-table .track-col-date,.spotify-search .search-compact-table .track-table-header {display:none!important}
+.spotify-search .search-compact-table .track-row {border-radius:13px;min-height:64px}
+.spotify-search .search-compact-table .track-mini-thumb {width:48px;height:48px;border-radius:10px}
+.spotify-search .search-show-all {color:var(--sp-green);border:0;font-weight:650;margin:6px 0;padding:7px 8px}
+.interface-refresh .search-entity-grid {display:grid;gap:16px;grid-template-columns:repeat(auto-fill,minmax(142px,1fr))}
+.interface-refresh .search-entity-card {min-width:0;padding:0;gap:5px;border-radius:14px;align-items:flex-start;background:none}
+.interface-refresh .search-entity-card .search-entity-cover {position:relative;overflow:hidden;border-radius:15px;margin-bottom:6px;box-shadow:0 5px 15px #0002}
+.interface-refresh .search-entity-card.artists {align-items:center;text-align:center}
+.interface-refresh .search-entity-card.artists .search-entity-cover {width:86%;border-radius:50%}
+.interface-refresh .search-entity-card strong ,
+.interface-refresh .search-entity-card span {display:block;max-width:100%;text-overflow:ellipsis;white-space:nowrap;overflow:hidden}
+.interface-refresh .search-entity-card strong {font-size:15px;font-weight:650}
+.interface-refresh .search-entity-card span {font-size:13px;color:var(--sp-text-secondary)}
+.search-entity-card:hover img {transform:scale(1.05)}
+.search-entity-card:hover strong,.release-artist:hover {color:var(--sp-green)}
+.search-entity-card.albums .search-entity-cover::after {content:"";position:absolute;inset:0;box-shadow:inset 1px 0 0 #fff2;background:linear-gradient(90deg,#0002,transparent 2%,#0002 3%,#fff2 4%,transparent 5%);pointer-events:none}
+.listen-strip:not([hidden]) {display:flex;align-items:center;gap:12px;padding:10px 14px;background:var(--sp-dark-800);border-radius:16px;margin:0 0 16px}
+.listen-strip>div:nth-child(2) {flex:1;min-width:0;display:grid;gap:2px}
+.listen-strip b ,
+.listen-strip span ,
+.listen-strip small {white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.listen-strip small {font-size:11px;color:var(--sp-green);font-weight:650}
+.listen-strip span {font-size:13px}
+.listen-strip button {display:flex;justify-content:center;align-items:center;gap:6px;min-width:40px;min-height:40px;border-radius:24px;background:var(--sp-dark-700)}
+.listen-strip button:last-child {color:var(--sp-on-accent);background:var(--sp-green);padding:0 15px;font-weight:650}
+.listen-strip svg {width:22px;height:22px;fill:currentColor}
+.listen-strip button:last-child svg {fill:none}
+.listen-art {width:52px;height:52px;flex:none;border-radius:10px;overflow:hidden}
+.listen-art img,.release-art img,.search-entity-cover img,.search-top-cover img {width:100%;height:100%;object-fit:cover}
+.track-options-sheet .listen-save,.track-context-menu .listen-save {color:var(--sp-green);font-weight:650}
+
+.release-head,.interface-refresh .artist-profile .view-header {
+  display:flex;gap:clamp(16px,2.3vw,36px);padding:clamp(18px,2.6vw,42px);align-items:center;border-radius:22px;
+  background:var(--sp-dark-800);background:linear-gradient(117deg,color-mix(in srgb,var(--sp-green) 24%,var(--sp-dark-800)),var(--sp-dark-800))
+}
+.release-art,.interface-refresh .artist-profile .artist-hero-art {width:clamp(136px,17vw,265px);height:auto;aspect-ratio:1;flex:none;overflow:hidden;border-radius:15px;box-shadow:0 12px 35px #0003}
+.interface-refresh .artist-profile .artist-hero-art {border-radius:50%}
+.release-head>div:last-child {min-width:0}
+.release-head h1 {font-size:clamp(26px,4vw,64px);letter-spacing:-.04em;margin:6px 0 12px;line-height:1.1;overflow-wrap:anywhere}
+.release-head p,.release-head span {font-size:14px;color:var(--sp-text-secondary);margin-top:8px}
+.release-artist {font-weight:650;text-align:left}
+.artist-releases {padding:8px 24px 26px}
+.artist-profile .artist-section-tabs {overflow:auto;scrollbar-width:none}
+@media(min-width:769px) and (max-width:1090px){.find-topics>div {grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:768px){
+ .interface-refresh .spotify-search {padding:16px 0 30px}
+ .album-profile {padding:10px 0 30px}
+ .spotify-search .search-input-line {padding:0 0 8px;top:0;z-index:8}
+ .spotify-search .search-filter-tabs {top:64px;padding:6px 12px 10px;margin:0 -12px;gap:6px}
+ .interface-refresh .spotify-search .search-filter {padding:7px 13px;font-size:13px}
+ .spotify-search .search-main-results {display:block}
+ .spotify-search .search-top-result,.spotify-search .search-song-section h2 {display:block}
+ .spotify-search .search-top-result {margin:4px 0 20px}
+ .interface-refresh .spotify-search .search-top-card {display:grid;align-items:center;grid-template-columns:76px minmax(0,1fr) 40px;grid-template-rows:1fr 1fr;min-height:106px;gap:3px 12px;padding:14px;border-radius:17px}
+ .interface-refresh .search-top-card .search-top-cover {grid-area:1/1/3/2;width:76px;height:76px;margin:0}
+ .interface-refresh .search-top-card h3,
+ .interface-refresh .search-top-card p,
+ .interface-refresh .search-top-card .search-artist-open{grid-column:2;max-width:100%;width:100%;min-width:0}
+ .interface-refresh .search-top-card h3 {font-size:19px;align-self:end}
+ .interface-refresh .search-top-card p {align-self:start;font-size:13px}
+ .interface-refresh .search-top-card .search-artist-open {grid-row:1/3}
+ .interface-refresh .search-top-card .artist-go ,
+ .interface-refresh .search-top-card .search-top-play {position:static;grid-area:1/3/3/4;width:40px;height:40px}
+ .interface-refresh .search-top-card .best-save {display:none}
+ .interface-refresh .search-top-loading .loading-feature {grid-area:1/1/3/4}
+ .find-topics>div {grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+ .find-topics button {min-height:92px;padding:13px}
+ .interface-refresh .search-entity-grid {grid-template-columns:repeat(auto-fill,minmax(116px,1fr));gap:16px 12px}
+ .interface-refresh .search-entity-card strong {font-size:14px}
+ .find-history>div {flex-wrap:nowrap;overflow:auto;scrollbar-width:none}
+ .find-history>div button {flex:none}
+ .listen-strip:not([hidden]) {gap:7px;padding:9px;margin:5px 0}
+ .listen-strip button:last-child {padding:0 9px}
+ .listen-strip button:last-child span {display:none}
+ .listen-strip b {font-size:14px}
+ .release-head,.interface-refresh .artist-profile .view-header {padding:16px;gap:15px}
+ .release-art,.interface-refresh .artist-profile .artist-hero-art {width:32%;min-width:84px}
+ .release-head h1 {font-size:22px}
+ .artist-releases {padding-inline:14px}
+}
+@media(prefers-reduced-motion:no-preference){
+ .searching::after {animation:scan-library 1.15s ease-in-out infinite}
+ .find-topics i,.search-entity-cover img,.search-filter,.listen-strip button {transition:transform .28s ease,background-color .18s ease}
+ .spotify-search .search-filter:active,.listen-strip button:active {transform:scale(.94)}
+ .discover,.release-head,.listen-strip:not([hidden]) {animation:find-in .26s cubic-bezier(.2,.7,.25,1) both}
+ .spotify-search .song-search-results {animation:none}
+ .spotify-search .song-search-results[data-switch] {animation:filter-shift .18s ease-out}
+ @keyframes filter-shift {from{transform:translateY(4px)}to{transform:none}}
+}
+@keyframes scan-library {from{transform:translateX(-105%)}to{transform:translateX(265%)}}
+@keyframes find-in {from{opacity:0;transform:translateY(7px)}to{opacity:1;transform:none}}
+
+.interface-refresh .spotify-search .search-top-card .search-artist-open {display:block;text-align:left;width:100%;padding:0;min-width:0}
+.spotify-search .search-artist-open h3,.spotify-search .search-artist-open p {display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+@supports not (aspect-ratio:1) {
+ .find-topics i {height:0;padding-bottom:73%}
+ .release-art,.interface-refresh .artist-profile .artist-hero-art {width:27vw;height:27vw;min-height:84px}
+ .spotify-search .search-filter-tabs button+button,.artist-section-tabs button+button {margin-left:6px}
+ .interface-refresh .search-top-card .search-artist-open {grid-column:2;grid-row:1/3;min-width:0}
+ .spotify-search .search-entity-card strong {width:100%}
+}
+@media(max-width:360px) {
+ .interface-refresh .spotify-search .search-top-card {grid-template-columns:58px minmax(0,1fr) 36px;column-gap:8px;padding:12px}
+ .interface-refresh .search-top-card .search-top-cover {width:58px;height:58px}
+ .interface-refresh .spotify-search .search-top-card h3 {font-size:17px}
+}
+
+@supports not (color:color-mix(in srgb,white,black)) {
+ .interface-refresh .spotify-search .search-top-card,.release-head,.interface-refresh .artist-profile .view-header {background:linear-gradient(125deg,var(--sp-dark-700),var(--sp-dark-800))}
+}
+
+@supports not (aspect-ratio:1) {
+ .spotify-search .track-mini-thumb,.album-profile .track-mini-thumb {margin-right:10px}
+ .spotify-search .listen-strip>*+* {margin-left:7px}
+}
+
+/* Search, artist and album share a single content gutter. */
+body[data-view="artist"] .artist-profile {padding:18px 2.4vw 32px}
+body[data-view="artist"] .artist-profile .view-header {
+  position:relative;display:flex;flex-direction:row;align-items:center;justify-content:flex-start;
+  min-height:0;height:auto;margin:0;width:100%;gap:0
+}
+body[data-view="artist"] .artist-profile .artist-hero-art {
+  position:relative;inset:auto;z-index:auto;display:flex;border-radius:50%!important;
+  aspect-ratio:1;flex:none;margin:0 24px 0 0;align-items:center;justify-content:center
+}
+body[data-view="artist"] .artist-hero-art img {width:100%;height:100%;object-fit:cover;filter:none}
+.artist-profile .artist-hero-art svg {width:54%;height:54%}
+.artist-profile .view-header .view-header-details {min-width:0;flex:1 1 0;height:auto;justify-content:center;text-align:left;padding:0}
+.artist-profile .view-header .view-title,.release-head h1,.release-head .release-artist {
+  max-width:100%;white-space:normal;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden
+}
+.interface-refresh .spotify-search .search-filter.active,
+.interface-refresh .artist-section-tabs button[aria-selected=true] {background:var(--sp-green)!important;color:var(--sp-on-accent)!important}
+.artist-profile .artist-section-tabs {flex-wrap:nowrap;overflow-x:auto;align-items:center}
+.artist-profile .artist-section-tabs button {flex:none;white-space:nowrap}
+.spotify-search .search-entity-card,.artist-profile .search-entity-card {min-width:0;width:100%}
+.interface-refresh .search-entity-card .search-entity-cover {display:grid;place-items:center;flex:none}
+.search-entity-card .search-entity-cover svg {width:50%;height:50%}
+@media(min-width:769px) {
+ body[data-view="search"] .track-row .track-col-duration,
+ body[data-view="album"] .track-row .track-col-duration,
+ body[data-view="artist"] .track-row .track-col-duration {gap:10px!important;min-width:134px}
+ body[data-view="search"] .track-row .track-menu-btn,
+ body[data-view="album"] .track-row .track-menu-btn,
+ body[data-view="artist"] .track-row .track-menu-btn {width:32px;height:36px;flex:none}
+ .artist-profile .view-actions,.album-profile .view-actions {padding-inline:0}
+}
+@media(max-width:768px) {
+ body[data-view="search"] #mainViewContent,body[data-view="album"] #mainViewContent,body[data-view="artist"] #mainViewContent {
+   padding-left:12px;padding-right:12px
+ }
+ @supports (width:max(1px,2px)) {
+   body[data-view="search"] #mainViewContent,body[data-view="album"] #mainViewContent,body[data-view="artist"] #mainViewContent {
+     padding-left:max(12px,env(safe-area-inset-left));padding-right:max(12px,env(safe-area-inset-right))
+   }
+ }
+ body[data-view="artist"] .artist-profile {padding:8px 0 24px}
+ body[data-view="artist"] .artist-profile .view-header {padding:14px;border-radius:18px}
+ body[data-view="artist"] .artist-profile .artist-hero-art {width:26vw;height:26vw;min-height:84px;max-width:150px;max-height:150px;margin-right:14px}
+ body[data-view="artist"] .artist-profile .view-title {font-size:23px;line-height:1.13;margin:6px 0}
+ .artist-profile .view-header .view-header-details {gap:0}
+ .artist-profile .view-metadata {margin:0;font-size:12px}
+ .interface-refresh .search-entity-grid {padding:0;margin:0;overflow:visible}
+ .interface-refresh .spotify-search .search-filter {min-height:40px}
+ .artist-profile .artist-section-tabs {padding:4px 0 10px}
+ .artist-profile .artist-releases {padding:0 0 18px}
+ .artist-profile .view-actions,.album-profile .view-actions {
+   display:flex;flex-direction:row;justify-content:space-between;align-items:center;padding:12px 0;gap:8px
+ }
+ .artist-profile .view-actions-left,.album-profile .view-actions-left {width:auto;gap:0;align-items:center}
+ .artist-profile .view-actions-left .action-icon-btn,.album-profile .view-actions-left .action-icon-btn {
+   margin:0 8px 0 0;width:44px;height:44px;min-width:44px
+ }
+ .artist-profile .sort-controls .collection-sort,.album-profile .sort-controls .collection-sort {
+   display:flex;justify-content:center;align-items:center;min-width:44px;height:44px;font-size:0;gap:0;padding:0
+ }
+ .artist-profile .sort-controls .collection-sort svg,.album-profile .sort-controls .collection-sort svg {margin:0}
+}
+@supports not (aspect-ratio:1) {
+ .interface-refresh .search-entity-grid .search-entity-card {display:block;-webkit-appearance:none;text-align:left}
+ .interface-refresh .search-entity-grid .search-entity-card.artists {text-align:center}
+ .interface-refresh .search-entity-card .search-entity-cover {display:block;height:0;padding-bottom:100%;border-radius:14px}
+ .interface-refresh .search-entity-card.artists .search-entity-cover {margin-left:auto;margin-right:auto}
+ .artist-profile .track-mini-thumb {margin-right:10px}
+ .interface-refresh .search-entity-card strong {margin-bottom:3px}
+ .interface-refresh .search-entity-card.artists .search-entity-cover {padding-bottom:86%}
+ .search-entity-card .search-entity-cover img,.search-entity-card .search-entity-cover svg {position:absolute;top:0;left:0;width:100%;height:100%}
+ .release-head .release-art {margin-right:14px}
+}
+
+@media(max-width:768px) {
+ @supports not (aspect-ratio:1) {
+  .interface-refresh .search-entity-grid {grid-template-columns:repeat(2,minmax(0,1fr))}
+  .interface-refresh .search-entity-grid .search-entity-card {--cover-size:calc(50vw - 18px)}
+  .interface-refresh .search-entity-grid .search-entity-card.artists {--cover-size:calc(43vw - 16px)}
+  .interface-refresh .search-entity-grid .search-entity-card .search-entity-cover {
+    width:var(--cover-size);height:var(--cover-size);padding:0
+  }
+  .search-entity-card .search-entity-cover img {border-radius:inherit}
+ }
+}

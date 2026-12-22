@@ -38,7 +38,11 @@ final class MusicEngine {
     private final File runtime;
     private JSONObject records;
     private String musicClientVersion;
-    private MusicEngine(Context context){this.context=context;runtime=new File(context.getNoBackupFilesDir(),"music-runtime-0.18.1-2026.08.19");}
+    private MusicEngine(Context context){this.context=context;
+        workers.execute(()->{
+            File[] old=context.getCacheDir().listFiles((dir,name)->name.matches("listen-(song_[0-9a-f]+-)?[0-9a-f-]{36}([.][a-z0-9]+)?"));
+            if(old!=null)for(File file:old)if(!previews.containsValue(file))file.delete();
+        });runtime=new File(context.getNoBackupFilesDir(),"music-runtime-0.18.1-2026.08.19");}
     void cancel(String id){Process process=processes.remove(id);if(process!=null)process.destroy();Future<?> task=tasks.remove(id);if(task!=null)task.cancel(true);}
     void request(String id,String operation,String json) {
         if(!id.matches("[\\w-]{1,100}"))return;
@@ -108,7 +112,18 @@ final class MusicEngine {
         if(operation.equals("catalog")) {
             String q=URLEncoder.encode(query,"UTF-8"),url;
             switch(payload.getString("provider")) {
+                case "astra":url="https://mp3astra.com/catalog/song/"+q;break;
+                case "gettune":
+                    if(!query.matches("[0-9]+-[a-z0-9-]+(/page/[1-9][0-9]?)?"))throw new SecurityException("Недопустимый исполнитель");
+                    url="https://get-tune.net/song/"+query+"/";break;
+                case "archive":url="https://archive.org/advancedsearch.php?q="+URLEncoder.encode("mediatype:audio AND (title:("+query+") OR creator:("+query+"))","UTF-8")+"&fl[]=identifier&rows=4&output=json";break;
+                case "archiveFiles":
+                    if(!query.matches("[a-zA-Z0-9][a-zA-Z0-9_.-]{0,149}"))throw new SecurityException();
+                    url="https://archive.org/metadata/"+query;break;
                 case "itunes":url="https://itunes.apple.com/search?term="+q+"&entity=song&limit=35&country=US";break;
+                case "itunesAlbums":url="https://itunes.apple.com/search?term="+q+"&entity=album&limit=18&country=US";break;
+                case "itunesAlbumTracks":if(!query.matches("[0-9]{1,20}"))throw new SecurityException("Недопустимый альбом");url="https://itunes.apple.com/lookup?id="+query+"&entity=song&limit=200&country=US";break;
+                case "deezerAlbumTracks":if(!query.matches("[0-9]{1,20}"))throw new SecurityException("Недопустимый альбом");url="https://api.deezer.com/album/"+query+"/tracks?limit=200";break;
                 case "deezerArtists":url="https://api.deezer.com/search/artist?q="+q+"&limit=25";break;
                 case "itunesArtists":url="https://itunes.apple.com/search?term="+q+"&entity=musicArtist&limit=25&country=US";break;
                 case "deezerArtistTop":if(!query.matches("\\d{1,20}"))throw new SecurityException("Недопустимый запрос");url="https://api.deezer.com/artist/"+query+"/top?limit=100";break;
@@ -124,7 +139,7 @@ final class MusicEngine {
                 case "topmusicua":url="https://topmusicua.com/index.php?do=search&subaction=search&story="+q;break;
                 default:throw new SecurityException("Недопустимый запрос");
             }
-            String text=get(url);return Arrays.asList("bandcamp","muzend","musify","topmusicua","miyzvuk").contains(payload.getString("provider"))?text:new JSONObject(text);
+            String text=get(url);return Arrays.asList("astra","gettune","bandcamp","muzend","musify","topmusicua","miyzvuk").contains(payload.getString("provider"))?text:new JSONObject(text);
         }
         if(operation.equals("search")) {
             if(payload.getString("provider").equals("youtubeMusic")) {
@@ -148,7 +163,8 @@ final class MusicEngine {
             }
             return new JSONObject(run(Arrays.asList("--flat-playlist","--dump-single-json","--playlist-end","12","--ignore-errors","--skip-download","--",url),id,60000));
         }
-        if(operation.equals("download"))return download(payload,id);
+        if(operation.equals("previewChunk"))return previewChunk(payload);
+        if(operation.equals("preview")||operation.equals("download"))return download(payload,id,operation.equals("preview"));
         throw new SecurityException("Недопустимая операция");
     }
     private synchronized void initialize() throws Exception {
@@ -176,9 +192,17 @@ final class MusicEngine {
     }
     private static void copy(InputStream in,OutputStream out) throws IOException {byte[] bytes=new byte[65536];int n;while((n=in.read(bytes))!=-1)out.write(bytes,0,n);}
     private String run(List<String> args,String id,long timeout) throws Exception {
+        return run(args,id,timeout,false);
+    }
+    private String run(List<String> args,String id,long timeout,boolean ffmpeg) throws Exception {
         initialize();File nativeDir=new File(context.getApplicationInfo().nativeLibraryDir);
-        List<String> command=new ArrayList<>();command.add(new File(nativeDir,"libpython.so").getAbsolutePath());command.add(new File(runtime,"yt-dlp").getAbsolutePath());
-        command.addAll(Arrays.asList("--ignore-config","--no-warnings","--socket-timeout","15","--retries","1","--js-runtimes","quickjs:"+new File(nativeDir,"libqjs.so"),"--ffmpeg-location",new File(nativeDir,"libffmpeg.so").getAbsolutePath()));command.addAll(args);
+        List<String> command=new ArrayList<>();
+        if(ffmpeg)command.add(new File(nativeDir,"libffmpeg.so").getAbsolutePath());
+        else {
+        command.add(new File(nativeDir,"libpython.so").getAbsolutePath());command.add(new File(runtime,"yt-dlp").getAbsolutePath());
+        command.addAll(Arrays.asList("--ignore-config","--no-warnings","--socket-timeout","15","--retries","1","--js-runtimes","quickjs:"+new File(nativeDir,"libqjs.so"),"--ffmpeg-location",new File(nativeDir,"libffmpeg.so").getAbsolutePath()));
+        }
+        command.addAll(args);
         ProcessBuilder builder=new ProcessBuilder(command);
         Map<String,String> env=builder.environment();env.put("PYTHONHOME",new File(runtime,"python/usr").getAbsolutePath());
         env.put("LD_LIBRARY_PATH",new File(runtime,"python/usr/lib")+":"+new File(runtime,"ffmpeg/usr/lib"));
@@ -242,7 +266,7 @@ final class MusicEngine {
         DocumentFile file=DocumentFile.fromSingleUri(context,uri);return file!=null&&file.exists();
     }
     private static String norm(String value){return Normalizer.normalize(value,Normalizer.Form.NFKD).replaceAll("\\p{M}","").toLowerCase(Locale.ROOT).replaceAll("[^\\p{L}\\p{N}]+"," ").trim();}
-    private static String artist(String value){String key=norm(value.replaceAll("(?i)\\s*-\\s*Topic$","").split("(?i)\\s+(?:feat\\.?|ft\\.?|featuring|x)\\s+|\\s*[,&]\\s*")[0]);switch(key){case "лилу45":case "лілу45":case "lilu45":return "lely45";case "виталии козловскии":case "віталіи козловськии":return "vitaliy kozlovskiy";case "діти інженерів":return "dity inzheneriv";case "саша чемеров":return "sasha chemerov";default:return key;}}
+    private static String artist(String value){String key=norm(value.replaceAll("(?i)\\s*-\\s*Topic$","").split("(?i)\\s+(?:feat\\.?|ft\\.?|featuring|x)\\s+|\\s*[,&]\\s*")[0]);switch(key){case "мотор ролла":return "моторролла";case "билли аилиш":case "били аилиш":return "billie eilish";case "пицца":return "pizza";case "земфира":return "zemfira";case "муслим магомаев":return "muslim magomaev";case "ислам итляшев":return "islam itlyashev";case "лилу45":case "лілу45":case "lilu45":return "lely45";case "виталии козловскии":case "віталіи козловськии":return "vitaliy kozlovskiy";case "діти інженерів":return "dity inzheneriv";case "саша чемеров":return "sasha chemerov";default:return key;}}
     private static final java.util.regex.Pattern FEATURED=java.util.regex.Pattern.compile("(?i)\\s*[\\[(]\\s*(?:feat\\.?|ft\\.?|featuring)\\s+([^\\])]+)[\\])]");
     private static String recordingTitle(String title,String who){String key=norm(title);return artist(who).equals("the pinballs")&&key.equals("blues of shichiten battou")?norm("七転八倒のブルース"):key;}
     private static String credits(String title,String who){
@@ -268,7 +292,7 @@ final class MusicEngine {
     private static String source(String value) throws Exception {
         URL url=new URL(value);String h=url.getHost().toLowerCase(Locale.ROOT);
         if(h.equals("hit.music2019.su")&&url.getProtocol().equals("https")&&url.getUserInfo()==null&&url.getPort()==-1&&url.getQuery()==null&&url.getRef()==null&&url.getPath().matches("/track/\\d+"))return value;
-        if(!url.getProtocol().equals("https")||url.getUserInfo()!=null||url.getPort()!=-1||!(h.equals("www.youtube.com")||h.equals("music.youtube.com")||h.equals("youtube.com")||h.equals("youtu.be")||h.equals("soundcloud.com")||h.endsWith(".bandcamp.com")||h.equals("audius.co")||h.equals("archive.org")||(h.equals("muzend.net")&&url.getPath().matches("(?i)/uploads/music/[^?#]+\\.mp3")&&url.getQuery()==null)||(h.equals("musify.club")&&url.getPath().matches("(?i)/track/pl/\\d+/[^/?#]+\\.mp3")&&url.getQuery()==null&&url.getRef()==null)||(h.equals("miyzvuk.net")&&url.getPath().matches("(?i)/uploads/public_files/[^?#]+\\.mp3")&&url.getQuery()==null&&url.getRef()==null)||(h.equals("topmusicua.com")&&url.getPath().matches("(?i)/uploads/files/[^?#]+\\.mp3")&&url.getQuery()==null&&url.getRef()==null)))throw new SecurityException("Недопустимая запись");return value;
+        if(!url.getProtocol().equals("https")||url.getUserInfo()!=null||url.getPort()!=-1||!(value.matches("https://(mp3astra\\.com/mp3/[a-zA-Z0-9_-]{32,1536}|stream\\.get-tune\\.net/file/[0-9]+/[a-zA-Z0-9_-]+/[a-zA-Z0-9_().-]+\\.mp3)")||h.equals("www.youtube.com")||h.equals("music.youtube.com")||h.equals("youtube.com")||h.equals("youtu.be")||h.equals("soundcloud.com")||h.endsWith(".bandcamp.com")||h.equals("audius.co")||h.equals("archive.org")||(h.equals("muzend.net")&&url.getPath().matches("(?i)/uploads/music/[^?#]+\\.mp3")&&url.getQuery()==null)||(h.equals("musify.club")&&url.getPath().matches("(?i)/track/pl/\\d+/[^/?#]+\\.mp3")&&url.getQuery()==null&&url.getRef()==null)||(h.equals("miyzvuk.net")&&url.getPath().matches("(?i)/uploads/public_files/[^?#]+\\.mp3")&&url.getQuery()==null&&url.getRef()==null)||(h.equals("topmusicua.com")&&url.getPath().matches("(?i)/uploads/files/[^?#]+\\.mp3")&&url.getQuery()==null&&url.getRef()==null)))throw new SecurityException("Недопустимая запись");return value;
     }
     private JSONObject hitMusicInfo(String page) throws Exception {
         String text=get(page);java.util.regex.Matcher title=java.util.regex.Pattern.compile("(?i)<meta\\s+property=\"og:title\"\\s+content=\"([^\"]+)\"").matcher(text),audio=java.util.regex.Pattern.compile("(?i)\\bmp3source=\"([^\"]+)\"").matcher(text);
@@ -278,34 +302,119 @@ final class MusicEngine {
         if(parts.length!=2||!url.getProtocol().equals("https")||!url.getHost().equals("cdn.music2019.su")||url.getUserInfo()!=null||url.getPort()!=-1||url.getRef()!=null||!url.getPath().matches("/{1,2}")||url.getQuery()==null||!url.getQuery().matches("h=[\\w-]{32,1024}(?:\\\\{2})?"))throw new SecurityException("Недопустимая запись");
         return new JSONObject().put("id",new URL(page).getPath().substring(7)).put("title",parts[1]).put("artist",parts[0]).put("url",value).put("ext","mp3").put("extractor","generic").put("webpage_url",page);
     }
-    private JSONObject download(JSONObject payload,String requestId) throws Exception {
+    // Keep the bridge messages small. Only verified staging files get a token.
+    private final Map<String,File> previews=new ConcurrentHashMap<>();
+    private JSONObject previewChunk(JSONObject payload)throws Exception{
+        String token=payload.getString("token");
+        File file=previews.get(token);
+        if(file==null)throw new IOException("Срок прослушивания истёк");
+        long offset=payload.getLong("offset"),remaining=file.length()-offset;
+        if(offset<0||remaining<=0)throw new IOException();
+        byte[] bytes=new byte[(int)Math.min(remaining,192*1024)];
+        try(RandomAccessFile input=new RandomAccessFile(file,"r")){
+            input.seek(offset);input.readFully(bytes);
+        }
+        if(remaining==bytes.length&&!file.getName().startsWith("listen-song_")&&previews.remove(token,file))file.delete();
+        return new JSONObject().put("audio",Base64.encodeToString(bytes,Base64.NO_WRAP));
+    }
+    // Remux a complete local MP3 without running the extractor a second time.
+    private void tagDirectMp3(File input,File output,JSONObject info,String id)throws Exception {
+        List<String> args=new ArrayList<>(Arrays.asList("-nostdin","-loglevel","error","-y",
+            "-protocol_whitelist","file","-f","mp3","-i",input.getAbsolutePath()));
+        if(info.has("thumbnail")){
+            JSONObject image=(JSONObject)execute("artwork",new JSONObject().put("url",info.getString("thumbnail")),id);
+            String type=image.getString("type");
+            File cover=new File(input.getParentFile(),type.equals("image/png")?"cover.png":type.equals("image/webp")?"cover.webp":"cover.jpg");
+            try(OutputStream out=new FileOutputStream(cover)){out.write(Base64.decode(image.getString("base64"),Base64.DEFAULT));}
+            args.addAll(Arrays.asList("-protocol_whitelist","file","-f","image2","-pattern_type","none","-i",cover.getAbsolutePath()));
+        }
+        args.addAll(Arrays.asList("-map","0:a:0","-c:a","copy","-id3v2_version","3"));
+        if(info.has("thumbnail"))args.addAll(Arrays.asList("-map","1:v:0","-c:v","mjpeg","-disposition:v","attached_pic"));
+        else args.addAll(Arrays.asList("-map","0:v:0?","-c:v","copy"));
+        for(String name:new String[]{"title","artist","album","genre","isrc","release_year","track_number","meta_lyrics_lrc"}){
+            String value=info.optString(name);
+            String tag=name.equals("release_year")?"date":name.equals("track_number")?"track":name.replace("meta_","");
+            if(!value.isEmpty())args.addAll(Arrays.asList("-metadata",tag+"="+value));
+        }
+        args.add(output.getAbsolutePath());
+        run(args,id,30000,true);
+    }
+    private void sendAudio(String id,byte[] buffer,int length)throws Exception{
+        MainActivity activity=MainActivity.getInstance();
+        if(activity==null)throw new InterruptedIOException();
+        activity.sendMusicResponse(new JSONObject().put("id",id)
+            .put("chunk",Base64.encodeToString(buffer,0,length,Base64.NO_WRAP)));
+    }
+
+    private JSONObject download(JSONObject payload,String requestId,boolean preview) throws Exception {
         JSONObject track=payload.getJSONObject("track");String key=track.getString("id");if(!key.matches("song_[0-9a-f]+"))throw new SecurityException("Недопустимая запись");
-        JSONObject existing=records().optJSONObject(key);if(existing!=null&&exists(existing))return withCover(protectDownloaded(existing,key));
+        JSONObject existing=records().optJSONObject(key);if(!preview&&existing!=null&&exists(existing))return withCover(protectDownloaded(existing,key));
         File staging=new File(context.getCacheDir(),"song-"+UUID.randomUUID());staging.mkdirs();
         JSONObject committed=null;Exception lastError=null;
         try {
-            JSONArray sources=track.getJSONArray("sources");
+            File cached=preview?null:previews.get(payload.optString("cacheToken"));
+            if(cached!=null&&!cached.getName().startsWith("listen-"+key+"-"))throw new SecurityException();
+            JSONArray sources=cached==null?track.optJSONArray("sources"):new JSONArray().put(new JSONObject());
+            if(sources==null)throw new IOException("Не удалось получить запись");
+            boolean streamed=false;
             for(int i=0;i<Math.min(8,sources.length());i++) {
                 try {
                     clear(staging);staging.mkdirs();
-                    JSONObject candidate=sources.getJSONObject(i);String audioUrl=source(candidate.getString("url"));
+                    JSONObject candidate=sources.getJSONObject(i);
                     JSONObject info;
-                    String directHost=candidate.optString("provider").equals("muzend")?"muzend.net":candidate.optString("provider").equals("musify")?"musify.club":candidate.optString("provider").equals("topmusicua")?"topmusicua.com":candidate.optString("provider").equals("miyzvuk")?"miyzvuk.net":null;
+                    File directMp3=null;
+                    String directHost=null;
+                    if(cached!=null){
+                        String ext=cached.getName().substring(cached.getName().lastIndexOf('.')+1);
+                        File input=new File(staging,"source."+ext);
+                        try(InputStream in=new FileInputStream(cached);OutputStream out=new FileOutputStream(input)){
+                            byte[] buf=new byte[65536];int n;
+                            while((n=in.read(buf))!=-1)out.write(buf,0,n);
+                        }
+                        info=new JSONObject().put("id",key).put("title",track.getString("title")).put("artist",track.optString("artist"))
+                            .put("ext",ext).put("url",input.toURI().toString()).put("extractor","generic");
+                        if(ext.equals("mp3"))directMp3=input;
+                    }else{
+                    String audioUrl=source(candidate.getString("url"));
+                    if(candidate.optString("provider").equals("archive")&&!audioUrl.matches("(?i)https://archive\\.org/download/[a-z0-9][a-z0-9_.-]{0,149}/[^/?#]+\\.mp3"))throw new SecurityException();
+                    directHost=candidate.optString("provider").equals("astra")?"mp3astra.com":candidate.optString("provider").equals("gettune")?"stream.get-tune.net":candidate.optString("provider").equals("archive")?"archive.org":candidate.optString("provider").equals("muzend")?"muzend.net":candidate.optString("provider").equals("musify")?"musify.club":candidate.optString("provider").equals("topmusicua")?"topmusicua.com":candidate.optString("provider").equals("miyzvuk")?"miyzvuk.net":null;
                     if(candidate.optString("provider").equals("hitmusic")){info=hitMusicInfo(audioUrl);audioUrl=info.getString("url");directHost="cdn.music2019.su";}
                     else if(directHost!=null) {
                         if(!new URL(audioUrl).getHost().equals(directHost))throw new SecurityException("Недопустимая запись");
                         info=new JSONObject().put("id",new File(new URL(audioUrl).getPath()).getName()).put("title",candidate.getString("title")).put("artist",candidate.getString("artist")).put("duration",candidate.optDouble("duration",0)).put("url",audioUrl).put("ext","mp3").put("extractor","generic").put("webpage_url",audioUrl);
                     }else info=new JSONObject(run(Arrays.asList("--dump-single-json","--skip-download","-f",FULL_AUDIO,"--",audioUrl),requestId,60000));
                     if(!matches(track,info))continue;
-                    if(Arrays.asList("musify","miyzvuk","hitmusic").contains(candidate.optString("provider"))) {
+                    if(Arrays.asList("astra","gettune","musify","miyzvuk","hitmusic","archive").contains(candidate.optString("provider"))) {
                         HttpURLConnection connection=(HttpURLConnection)new URL(audioUrl).openConnection();connection.setConnectTimeout(15000);connection.setReadTimeout(30000);
                         File input=new File(staging,"source.mp3");
                         try {
                             if(connection.getResponseCode()!=200||!String.valueOf(connection.getContentType()).startsWith("audio/")||!connection.getURL().getProtocol().equals("https"))throw new IOException("Не удалось получить полную запись.");
-                            try(InputStream in=connection.getInputStream();OutputStream out=new FileOutputStream(input)){byte[] buffer=new byte[65536];long size=0;int n;while((n=in.read(buffer))!=-1){if(Thread.currentThread().isInterrupted())throw new InterruptedIOException();size+=n;if(size>256L*1024*1024)throw new IOException("Invalid audio");out.write(buffer,0,n);}}
+                            try(InputStream in=connection.getInputStream();OutputStream out=new FileOutputStream(input)){
+                                byte[] buffer=new byte[131072];long size=0;int n,used=0;
+                                boolean push=preview&&payload.optBoolean("stream");
+                                while((n=in.read(buffer,used,buffer.length-used))!=-1){
+                                    if(Thread.currentThread().isInterrupted())throw new InterruptedIOException();
+                                    size+=n;
+                                    if(size>(preview?32L:256L)*1024*1024)throw new IOException("Invalid audio");
+                                    out.write(buffer,used,n);
+                                    if(!push)continue;
+                                    used+=n;
+                                    if(used>=(streamed?buffer.length:32768)){
+                                        if(!streamed)push=(buffer[0]=='I'&&buffer[1]=='D'&&buffer[2]=='3')||
+                                            ((buffer[0]&255)==255&&(buffer[1]&224)==224);
+                                        if(push){streamed=true;sendAudio(requestId,buffer,used);}
+                                        used=0;
+                                    }
+                                }
+                                if(connection.getContentLength()>0&&size!=connection.getContentLength())throw new EOFException();
+                                if(streamed&&used>0)sendAudio(requestId,buffer,used);
+                            }
                         }finally{connection.disconnect();}
                         byte[] header=new byte[12];try(InputStream in=new FileInputStream(input)){if(in.read(header)==12&&new String(header,4,4,StandardCharsets.US_ASCII).equals("ftyp"))info.put("ext","m4a");}
+                        if(info.optString("ext").equals("mp3")&&((header[0]=='I'&&header[1]=='D'&&header[2]=='3')||
+                            ((header[0]&255)==255&&(header[1]&224)==224)))directMp3=input;
                         info.put("url",input.toURI().toString());
+                    }
                     }
                     if(track.has("album")){info.put("album",track.optString("album"));info.put("meta_album",track.optString("album"));}
                     for(String field:new String[]{"title","artist","genre","isrc"})if(!track.optString(field).isEmpty()){info.put(field,track.getString(field));info.put("meta_"+field,track.getString(field));}
@@ -313,19 +422,31 @@ final class MusicEngine {
                     JSONObject lyrics=track.optJSONObject("lyricsData");if(lyrics!=null){for(String field:new String[]{"plain","synced"}){String value=lyrics.optString(field);if(!value.isEmpty())info.put(field.equals("plain")?"meta_lyrics":"meta_lyrics_lrc",value.substring(0,Math.min(100000,value.length())));}}
                     info.put("track",info.getString("title"));if(!track.optString("year").isEmpty()){info.put("release_year",track.opt("year"));info.put("meta_date",track.optString("year"));info.put("release_date",track.optString("year")+"0101");}if(track.has("trackNo"))info.put("track_number",track.opt("trackNo"));
                     String picture=track.optString("pictureUrl");if(picture.matches("https://(?:[^/]+\\.)?(?:mzstatic\\.com|dzcdn\\.net|ytimg\\.com|ggpht\\.com|googleusercontent\\.com|bcbits\\.com|audius\\.co|sndcdn\\.com)/.*")){info.put("thumbnail",picture);info.put("thumbnails",new JSONArray().put(new JSONObject().put("url",picture).put("id","cover")));}
+                    String result=null;
+                    if(directMp3!=null){
+                        File output=new File(staging,"audio.mp3");
+                        if(preview){
+                            if(directMp3.renameTo(output))result=output.getAbsolutePath();
+                        }else try{
+                            tagDirectMp3(directMp3,output,info,requestId);
+                            result=output.getAbsolutePath();
+                        }catch(InterruptedException cancelled){throw cancelled;}
+                        catch(Exception unsupported){output.delete();}
+                    }
+                    if(result==null){
                     File meta=new File(staging,"recording.json");try(OutputStream out=new FileOutputStream(meta)){out.write(info.toString().getBytes(StandardCharsets.UTF_8));}
                     String audioFormat="mp3";
                     List<String> downloadArgs=new ArrayList<>(Arrays.asList("--load-info-json",meta.getAbsolutePath(),"--no-playlist","--quiet","--no-progress","--max-filesize","256M","-f",FULL_AUDIO,"-x","--audio-format",audioFormat,"--audio-quality","0","--embed-metadata","--embed-thumbnail","--convert-thumbnails","jpg","--write-thumbnail","-o",new File(staging,"audio.%(ext)s").getAbsolutePath(),"--print","after_move:filepath"));
                     if(directHost!=null)downloadArgs.add(0,"--force-generic-extractor");
-                    if(Arrays.asList("musify","miyzvuk","hitmusic").contains(candidate.optString("provider")))downloadArgs.add(0,"--enable-file-urls");
-                    String result;
+                    if(cached!=null||Arrays.asList("astra","gettune","musify","miyzvuk","hitmusic","archive").contains(candidate.optString("provider")))downloadArgs.add(0,"--enable-file-urls");
                     try{result=run(downloadArgs,requestId,600000);}catch(Exception e){
                         if(!String.valueOf(e.getMessage()).toLowerCase(Locale.ROOT).matches("(?s).*(thumbnail|image|cover|convert.*jpg).*"))throw e;
                         downloadArgs.removeAll(Arrays.asList("--embed-thumbnail","--convert-thumbnails","jpg","--write-thumbnail"));
                         result=run(downloadArgs,requestId,600000);
                     }
+                    }
                     String[] lines=result.split("\\r?\\n");File audio=new File(lines[lines.length-1]);if(!audio.getCanonicalPath().startsWith(staging.getCanonicalPath()+File.separator)||!audio.getName().matches("audio\\.(m4a|mp3|opus|ogg|flac|aac|wav)"))throw new IOException("Invalid audio");
-                    if(audio.getName().endsWith(".mp3")&&lyrics!=null)Mp3Tags.lyrics(audio,lyrics.optString("plain"));
+                    if(!preview&&audio.getName().endsWith(".mp3")&&lyrics!=null)Mp3Tags.lyrics(audio,lyrics.optString("plain"));
                     MediaMetadataRetriever decoded=new MediaMetadataRetriever();double actual;
                     try{decoded.setDataSource(audio.getAbsolutePath());actual=Double.parseDouble(decoded.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION))/1000.;}finally{decoded.release();}
                     double expected=track.optDouble("duration",candidate.optDouble("duration",0));
@@ -333,9 +454,22 @@ final class MusicEngine {
                     info.put("duration",actual);
                     JSONObject metadata=new JSONObject();for(String field:new String[]{"title","artist","album","genre","isrc","duration"})metadata.put(field,info.opt(field));metadata.put("year",info.opt("release_year"));metadata.put("trackNo",info.opt("track_number"));
                     File cover=null;for(File file:staging.listFiles())if(file.getName().endsWith(".jpg")){cover=file;break;}
+                    if(preview){
+                        if(audio.length()>32L*1024*1024)throw new IOException("Запись слишком большая для прослушивания");
+                        String token=UUID.randomUUID().toString();
+                        boolean keep=payload.optBoolean("keep");
+                        File file=new File(context.getCacheDir(),keep?"listen-"+key+"-"+token+audio.getName().substring(audio.getName().lastIndexOf('.')):"listen-"+token);
+                        if(!audio.renameTo(file))throw new IOException();
+                        previews.put(token,file);
+                        new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(()->{
+                            if(previews.remove(token,file))file.delete();
+                        },300000);
+                        return new JSONObject().put("token",token).put("size",file.length()).put("streamed",streamed).put("cacheToken",keep?token:null)
+                            .put("ext",audio.getName().substring(audio.getName().lastIndexOf('.')+1));
+                    }
                     committed=publish(audio,cover,metadata,payload.optString("folderSource"),key);
                     synchronized(this){records().put(key,committed);saveRecords();}return withCover(committed);
-                }catch(SecurityException e){throw e;}catch(Exception e){if(committed!=null)throw e;lastError=e;}
+                }catch(SecurityException e){throw e;}catch(Exception e){if(committed!=null||streamed)throw e;lastError=e;}
             }
             throw new IOException(downloadError(lastError));
         }catch(Exception e){if(committed!=null)deleteOwned(committed);throw e;}

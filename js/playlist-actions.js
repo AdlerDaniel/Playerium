@@ -1,17 +1,20 @@
 import {showSurfaceMenu} from './surface-menu.js';
 import {icons} from './design-icons.js';
 
-export async function persistPlaylist(ui,playlist){
-  if(!ui.library.getPlaylistById(playlist.id))throw Error('Плейлист уже удалён.');
-  playlist.updatedAt=Date.now();await ui.library.putInStore('playlists',playlist);
-  ui.library.onLibraryChanged?.();ui.renderSidebar();
-}
-export async function addPlaylistTracks(ui,playlist,tracks,beforeId=null){
+export async function addPlaylistTracks(ui,playlist,tracks,beforeId=null,manualOrder=false){
   const saved=[];for(const track of tracks)saved.push(track.catalog?await ui.music.ensureTrack(track):track);
-  const live=ui.library.getPlaylistById(playlist.id);if(!live)throw Error('Плейлист уже удалён.');
-  const added=saved.map(t=>t.id).filter((id,i,ids)=>!live.trackIds.includes(id)&&ids.indexOf(id)===i);
-  const at=beforeId?live.trackIds.indexOf(beforeId):-1;live.trackIds.splice(at<0?live.trackIds.length:at,0,...added);
-  await persistPlaylist(ui,live);return added.length;
+  let added=0;
+  const updated=await ui.library.changePlaylist(playlist.id,live=>{
+    const existing=new Set(live.trackIds);
+    const ids=[...new Set(saved.map(t=>t.id))].filter(id=>!existing.has(id));
+    const trackIds=live.trackIds.slice(),at=beforeId?trackIds.indexOf(beforeId):-1;
+    trackIds.splice(at<0?trackIds.length:at,0,...ids);
+    added=ids.length;
+    return {...live,trackIds,manualOrder:manualOrder||live.manualOrder};
+  });
+  if(!updated)throw Error('Плейлист уже удалён.');
+  ui.renderSidebar();
+  return added;
 }
 
 // One shared surface for a track menu, batch selection and the playlist composer.

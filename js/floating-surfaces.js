@@ -16,7 +16,7 @@ export function installTooltips(){
  const show=element=>{if(element===target)return;hide();if(!element?.dataset.tooltip||element.disabled)return;target=element;timer=setTimeout(()=>{if(!target?.isConnected)return hide();tip.textContent=target.dataset.tooltip;tip.hidden=false;target.setAttribute('aria-describedby',[(target.getAttribute('aria-describedby')||''),tip.id].filter(Boolean).join(' '));positionFloating(tip,{anchor:target,prefer:'above'});},300);};
  document.addEventListener('pointerover',e=>{if(e.pointerType==='mouse'&&matchMedia('(hover:hover)').matches)show(e.target.closest('[data-tooltip]'));});
  document.addEventListener('pointerout',e=>{if(target&&!target.contains(e.relatedTarget))hide();});
- document.addEventListener('focusin',e=>{if(e.target.matches(':focus-visible'))show(e.target.closest('[data-tooltip]'));});
+ document.addEventListener('focusin',e=>{if(document.body.classList.contains('keyboard-focus'))show(e.target.closest('[data-tooltip]'));});
  document.addEventListener('focusout',hide);document.addEventListener('pointerdown',hide);document.addEventListener('keydown',e=>{if(e.key==='Escape')hide();});
  window.addEventListener('resize',hide);document.addEventListener('scroll',hide,true);window.addEventListener('blur',hide);
  return hide;

@@ -92,14 +92,16 @@ function startWatchingFolder(root) {
   watchers.set(root, { close() { active = false; clearTimeout(timer); watcher.close(); } });
 }
 function createWindow() {
-  mainWindow = new BrowserWindow({ width: 1280, height: 820, minWidth: 900, minHeight: 600, frame:process.platform!=='win32', title: displayName, backgroundColor: '#121212', autoHideMenuBar: true,
+  const chrome = process.platform === 'win32' ? {
+    titleBarStyle: 'hidden',
+    titleBarOverlay: { height: 48, color: '#121212', symbolColor: '#ffffff' }
+  } : {};
+  mainWindow = new BrowserWindow({ width: 1280, height: 820, minWidth: 900, minHeight: 600, ...chrome, title: displayName, backgroundColor: '#121212', autoHideMenuBar: true,
     icon: fs.existsSync(path.join(__dirname, 'build/icon.ico')) ? path.join(__dirname, 'build/icon.ico') : undefined,
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling:false } });
   mainWindow.loadFile('index.html');
   mainWindow.on('page-title-updated',event=>event.preventDefault());
   mainWindow.on('focus',updateBranding);
-  const sendWindowState=()=>mainWindow.webContents.send('window:state',{maximized:mainWindow.isMaximized(),fullscreen:mainWindow.isFullScreen()});
-  for(const event of ['maximize','unmaximize','enter-full-screen','leave-full-screen'])mainWindow.on(event,sendWindowState);
   mainWindow.on('close',event=>{if(!quitting&&tray){event.preventDefault();mainWindow.hide();}});
   mainWindow.webContents.on('will-navigate', event => event.preventDefault());
   mainWindow.webContents.on('will-attach-webview', event => event.preventDefault());
@@ -108,8 +110,11 @@ function createWindow() {
 app.whenReady().then(async () => {
   await require('./desktop-retired-features').retireFeatures(app.getPath('userData')).catch(error=>console.warn('Retired authorization cleanup:',error.message));
   updateBranding();
-  handle('window:state',()=>({appName:displayName,custom:process.platform==='win32',maximized:mainWindow.isMaximized(),fullscreen:mainWindow.isFullScreen()}));
-  handle('window:control',action=>{if(action==='minimize')mainWindow.minimize();else if(action==='maximize')mainWindow.isMaximized()?mainWindow.unmaximize():mainWindow.maximize();else if(action==='close')mainWindow.close();else throw Error('Unsupported window action');});
+  if (process.platform === 'win32') handle('window:colors', (color, symbolColor) => {
+    const hex = value => typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value);
+    if (!hex(color) || !hex(symbolColor)) throw Error('Invalid window colors');
+    mainWindow.setTitleBarOverlay({ color, symbolColor });
+  });
   rootsFile = path.join(app.getPath('userData'), 'music-roots.json');
   try { roots = new Set(JSON.parse(await fsp.readFile(rootsFile, 'utf8'))); } catch {}
   protocol.handle('playerium-audio', async request => {

@@ -21,13 +21,102 @@
  .lyrics-player .cinema-volume{display:flex;position:absolute;bottom:max(8px,env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);width:240px;max-width:calc(100% - 40px);height:44px}
 }
 @media(max-height:500px) and (max-width:768px){.lyrics-player .lyrics-layout{grid-template-rows:40px 48px minmax(0,1fr) 122px}.lyrics-player .cinema-progress{bottom:94px}.lyrics-player .cinema-controls{bottom:44px}.lyrics-player .cinema-volume{bottom:0}}
-body.custom-window:not(.window-fullscreen) .cinema-overlay.lyrics-player{top:36px}body.custom-window:not(.window-fullscreen) .lyrics-player .lyrics-layout{height:calc(100dvh - 36px);max-height:calc(100dvh - 36px)}
 
 .lyrics-player .queue-item-title,.lyrics-player .queue-item-remove,.lyrics-player .queue-drag { color:#fff; }
 .lyrics-player .queue-item-artist,.lyrics-player .queue-empty { color:#fffc; }
+.lyrics-player .queue-section-title { color:#fffc; }
+.is-mobile .lyrics-player[data-tab="queue"] :is(.cinema-art, .cinema-meta) { display:none; }
+.is-mobile .lyrics-player[data-tab="queue"] .lyrics-queue-panel { grid-row:2 / span 2; }
 .lyrics-player .queue-item .queue-drag,.lyrics-player .queue-item .queue-item-remove { padding:0;display:grid;place-items:center; }
 .lyrics-player .queue-list .queue-item.dragging { background:#282332; }
 .lyrics-player .cinema-controls .cinema-shuffle,.lyrics-player .cinema-controls .cinema-repeat { color:var(--cinema-control-inactive);background:transparent; }
 .lyrics-player .cinema-controls .cinema-shuffle[aria-pressed=true],.lyrics-player .cinema-controls .cinema-repeat[aria-pressed=true] { color:var(--cinema-control-active);background:transparent; }
 
 .lyrics-player .lyrics-text-panel,.lyrics-player .lyrics-queue-panel { animation:panel-slide-in 190ms var(--ease-out); }
+
+.lyrics-viewport { position:relative;display:flex;flex:1;min-height:0;min-width:0; }
+.lyrics-viewport > .lyrics-scroll { width:100%; }
+.lyrics-viewport[data-fade-top] { --lyrics-fade-top:32px; }
+.lyrics-viewport[data-fade-bottom] { --lyrics-fade-bottom:32px; }
+.lyrics-viewport[data-fade-top] > .lyrics-scroll,
+.lyrics-viewport[data-fade-bottom] > .lyrics-scroll {
+ --lyrics-mask:linear-gradient(to bottom,transparent,#000 var(--lyrics-fade-top,0px),#000 calc(100% - var(--lyrics-fade-bottom,0px)),transparent);
+ -webkit-mask-image:var(--lyrics-mask);mask-image:var(--lyrics-mask);
+}
+@media (min-width:769px) and (hover:hover) and (pointer:fine) {
+ @supports (backdrop-filter:blur(4px)) {
+  .lyrics-viewport[data-fade-top]::before,
+  .lyrics-viewport[data-fade-bottom]::after {
+   content:'';position:absolute;z-index:1;left:0;right:0;height:32px;
+   backdrop-filter:blur(4px);pointer-events:none;
+  }
+  .lyrics-viewport[data-fade-top]::before { top:0;mask-image:linear-gradient(#000,transparent); }
+  .lyrics-viewport[data-fade-bottom]::after { bottom:0;mask-image:linear-gradient(transparent,#000); }
+ }
+}
+
+/* Two independent currents. Blur the small surfaces before compositing. */
+@media (prefers-reduced-motion:no-preference) {
+  .lyrics-backdrop img,
+  #mobileFullscreenPlayer.active .mobile-fs-backdrop img {
+    width:50%;height:50%;position:absolute;left:25%;top:25%;
+    filter:blur(31px) saturate(1.48) brightness(.53);
+    animation:cover-current 23s ease-in-out infinite alternate;
+  }
+  .lyrics-player .lyrics-backdrop>canvas.cover-wash,
+  #mobileFullscreenPlayer.active .mobile-fs-backdrop>canvas.cover-wash {
+    display:block!important;position:absolute;left:30%;top:30%;width:40%;height:40%;
+    filter:blur(25px) saturate(1.65) brightness(.58);
+    animation:cover-tide 16s ease-in-out -5s infinite alternate;
+  }
+  :root[data-theme$="-light"] #mobileFullscreenPlayer.active .mobile-fs-backdrop img,
+  :root[data-theme$="-light"] #mobileFullscreenPlayer.active .mobile-fs-backdrop>canvas.cover-wash {
+    filter:blur(25px) saturate(1.28);
+    --wash-peak:.18;--wash-low:.06;
+  }
+}
+@keyframes cover-current {
+  from {transform:translate(-14%,9%) rotate(-12deg) scale(3.35)}
+  52% {transform:translate(13%,-10%) rotate(9deg) scale(3.1)}
+  to {transform:translate(4%,16%) rotate(-5deg) scale(3.55)}
+}
+@keyframes cover-tide {
+  from {transform:translate(28%,-22%) rotate(155deg) scale(3.7);opacity:var(--wash-low,.25)}
+  55% {transform:translate(-20%,8%) rotate(195deg) scale(4.2);opacity:var(--wash-peak,.72)}
+  to {transform:translate(8%,26%) rotate(224deg) scale(3.8);opacity:var(--wash-low,.25)}
+}
+
+/* The phone cover hides the centre. Sweep colour along the visible edges. */
+@media (prefers-reduced-motion:no-preference) {
+  #mobileFullscreenPlayer.active .mobile-fs-backdrop img {
+    opacity:.94;filter:blur(19px) saturate(1.7) brightness(.52);
+    animation:phone-cover-drift 10s ease-in-out -2s infinite alternate;
+  }
+  #mobileFullscreenPlayer.active .mobile-fs-backdrop>canvas.cover-wash {
+    filter:blur(15px) saturate(1.75) brightness(.65);
+    animation:phone-cover-wave 7s ease-in-out -1s infinite alternate;
+  }
+  #mobileFullscreenPlayer.active .mobile-fs-backdrop::after {
+    content:'';position:absolute;inset:0;
+    background:linear-gradient(#08071142,transparent 22%,#08071148 66%,#08071180);
+  }
+  :root[data-theme$="-light"] #mobileFullscreenPlayer.active .mobile-fs-backdrop img {
+    opacity:.32;filter:blur(19px) saturate(1.55);
+  }
+  :root[data-theme$="-light"] #mobileFullscreenPlayer.active .mobile-fs-backdrop>canvas.cover-wash {
+    --wash-peak:.32;--wash-low:.12;filter:blur(15px) saturate(1.6);
+  }
+  :root[data-theme$="-light"] #mobileFullscreenPlayer.active .mobile-fs-backdrop::after {
+    background:linear-gradient(#fff4,transparent 25%,#fff3 66%,#fff6);
+  }
+}
+@keyframes phone-cover-drift {
+  from {transform:translate(-35%,25%) rotate(-12deg) scale(3.25)}
+  48% {transform:translate(33%,-30%) rotate(14deg) scale(3.3)}
+  to {transform:translate(-22%,-28%) rotate(-18deg) scale(3.5)}
+}
+@keyframes phone-cover-wave {
+  from {transform:translate(-64%,-50%) rotate(162deg) scale(2.75);opacity:var(--wash-low,.36)}
+  48% {transform:translate(50%,42%) rotate(196deg) scale(2.85);opacity:var(--wash-peak,.88)}
+  to {transform:translate(-51%,58%) rotate(242deg) scale(2.6);opacity:var(--wash-low,.36)}
+}

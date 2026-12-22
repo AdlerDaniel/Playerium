@@ -1,11 +1,11 @@
 const {test}=require('node:test');const assert=require('node:assert/strict');
 const {indexedDB}=require('fake-indexeddb');
-test('verified fallback recordings appear immediately and remain usable when live search fails',async(t)=>{
+test('verified fallback recordings appear after typing stops and remain usable when live search fails',async(t)=>{
  global.window={electronAPI:{musicRequest:async()=>{throw Error('Network unavailable');}}};global.document={querySelectorAll:()=>[]};
  const {MusicCatalog}=await import('../js/music-catalog.js');const catalog=new MusicCatalog({search:()=>[]},{});let immediate;
  t.mock.timers.enable({apis:['setTimeout']});let finish;const done=new Promise(resolve=>finish=resolve);
  catalog.schedule('Schmalgauzen Jessica',(rows,busy,error)=>{immediate=rows;if(!busy){assert.equal(error,null);assert.equal(rows[0].sources[0].provider,'hitmusic');finish();}});
- assert.equal(immediate[0].title,'Jessica - Single Version');t.mock.timers.tick(600);await done;
+ t.mock.timers.tick(1999);assert.equal(immediate,undefined);t.mock.timers.tick(1);assert.equal(immediate[0].title,'Jessica - Single Version');await done;
 });
 test('localized recording titles and reordered full credits preserve exact versions',async()=>{
  const {sameRecording}=await import('../js/music-match.js');
@@ -161,7 +161,7 @@ test('reopening cached multi-provider search keeps the results',async()=>{
   global.window={electronAPI:{musicRequest:async()=>assert.fail('cached results must not request providers')}};
   const {MusicCatalog}=await import('../js/music-catalog.js');const lib={search:()=>[]};const catalog=new MusicCatalog(lib,{});
   catalog.cache.set('song',{time:Date.now(),groups:[[{title:'Song',artist:'Artist',sources:[],catalog:true}],[{title:'Song',artist:'Artist',album:'Album',sources:[],catalog:true}]]});
-  let rows;catalog.schedule('Song',(results,busy)=>{rows=results;assert.equal(busy,false);});assert.equal(rows.length,1);assert.equal(rows[0].album,'Album');
+  let rows;catalog.schedule('Song',(results,busy)=>{rows=results;assert.equal(busy,false);});catalog.submitSearch();assert.equal(rows.length,1);assert.equal(rows[0].album,'Album');
 });
 test('decoded short previews are rejected before any download is published',async()=>{
   const fs=require('node:fs/promises'),os=require('node:os'),path=require('node:path');const {DesktopMusic}=require('../desktop-music');

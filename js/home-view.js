@@ -1,7 +1,9 @@
+import {desktopHome,shelfNavigation} from './desktop-home.js';
 import { bindCollectionPlay, playRow } from './playback-controls.js';
 import { icons } from './design-icons.js';
 import {mountCover} from './artwork.js';
 import {addedArtwork,mountPlaylistArt,mountArtistPortrait} from './visual-art.js';
+import {formatTrackCount} from './track-count.js';
 
 function artwork(ui, item) {
   return item.pictureUrl || item.playlist || item.round || item.tracks?.[0] ? '<span class="card-cover"></span>' : icons[item.icon || 'music'];
@@ -19,7 +21,7 @@ export function renderHomeDashboard(container) {
   const ui = this;
   const tracks = this.library.sortTracks(this.library.getTracks(), 'dateAdded', false);
   const playlists = this.library.getPlaylists().filter(p => !p.isFolderPlaylist).map(pl => ({
-    title: pl.name, subtitle: `Плейлист • ${pl.trackIds.length} треков`,
+    title: pl.name, subtitle: `Плейлист • ${formatTrackCount(pl.trackIds.length)}`,
     pictureUrl: this.library.getPlaylistTracks(pl.id).find(t => t.pictureUrl)?.pictureUrl,
     playlist:pl,view: {type:'playlist',id:pl.id,title:pl.name}, tracks: this.library.getPlaylistTracks(pl.id),
   }));
@@ -36,7 +38,9 @@ export function renderHomeDashboard(container) {
   if(this.isMobile)document.getElementById('mainTopbar').append(filters);
   else home.append(filters);
   const all={playlist:addedArtwork(this.library),title:'Добавленные',icon:'music',className:'local-art',view:{type:'allTracks',title:'Добавленные'},tracks};
-  if(filter==='all'&&tracks.length){
+  const desktop=!!window.playeriumRust&&!ui.isMobile&&filter==='all';
+  if(desktop)desktopHome(ui,home,all);
+  else if(filter==='all'&&tracks.length){
     const feature=document.createElement('section');feature.className='home-feature';feature.setAttribute('aria-label','Ваша коллекция');
     feature.innerHTML=`<div class="home-feature-info"><span class="section-eyebrow">ВАША КОЛЛЕКЦИЯ</span><h2>Ваша музыка.<br>В одном месте.</h2><p>${tracks.length.toLocaleString('ru-RU')} ${plural(tracks.length,'трек','трека','треков')} · ${artists.length.toLocaleString('ru-RU')} ${plural(artists.length,'исполнитель','исполнителя','исполнителей')}</p><div class="home-feature-actions"><button class="home-feature-play" aria-label="Воспроизвести коллекцию">${icons.play}<span>Слушать</span></button><button class="home-feature-open">Открыть коллекцию ${icons.arrowRight}</button></div></div><button class="home-feature-art" aria-label="Открыть Добавленные"><span class="home-feature-cover"></span><span class="home-feature-caption">Добавленные ${icons.arrowRight}</span></button>`;
     mountPlaylistArt(feature.querySelector('.home-feature-cover'),all.playlist,tracks);
@@ -63,12 +67,13 @@ export function renderHomeDashboard(container) {
       button.addEventListener('click',e=>e.stopPropagation());
       cards.append(card);
     }
+    if(desktop&&cards.children.length>1)shelfNavigation(heading,cards);
     section.append(cards);home.append(section);
   };
   if(filter==='all') shelf('Недавно добавленные',tracks.slice(0,12).map(t=>({title:t.title,subtitle:t.artist,pictureUrl:t.pictureUrl,tracks:[t,...tracks.filter(x=>x.id!==t.id)]})),all.view);
   if(filter==='artists') shelf('Ваши исполнители',artists,{type:'library',title:'Моя медиатека',tab:'artists'});
   if(filter==='all'||filter==='playlists') shelf('Ваши плейлисты',playlists,{type:'library',title:'Моя медиатека',tab:'playlists'});
-  if(!home.querySelector('.home-shelf')) {
+  if(!desktop&&!home.querySelector('.home-shelf')) {
     const empty=document.createElement('section');empty.className='home-onboarding';
     empty.innerHTML=`<h2>${tracks.length?'Ваша музыка — в одном месте':'Начните с любимой музыки'}</h2><p>Добавьте музыку и соберите свою коллекцию треков и плейлистов.</p><div><button class="home-import">Добавить музыку</button><button class="home-create">Создать плейлист</button></div>`;
     empty.querySelector('.home-import').addEventListener('click',()=>this.triggerMobileFileImport());

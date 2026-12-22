@@ -11,7 +11,10 @@ export function createTrackTable(tracks, playlistContext = null) {
     tracks=tracks.filter(track=>!this.pendingTrackRemoval?.has(track.id));
     this.interfaceTracks||=new Map();for(const track of tracks)if(track.catalog)this.interfaceTracks.set(track.id,track);
     while(this.interfaceTracks.size>2000)this.interfaceTracks.delete(this.interfaceTracks.keys().next().value);
-    if(this.tableSortExplicit)tracks=this.library.sortTracks(tracks,this.sortBy,this.sortAsc);
+    if(['album','search'].includes(this.currentView.type)){
+      const sort=this.currentView.sort;
+      if(sort)tracks=this.library.sortTracks(tracks,sort.field,sort.asc);
+    }else if(this.tableSortExplicit)tracks=this.library.sortTracks(tracks,this.sortBy,this.sortAsc);
     const playbackContext = { ...this.currentView };
     const table = document.createElement("div");
     table.className = "track-table";
@@ -44,9 +47,11 @@ export function createTrackTable(tracks, playlistContext = null) {
     `;
     table.appendChild(header);
     for(const button of header.querySelectorAll('[data-track-sort]')){
-      const field=button.dataset.trackSort,active=this.sortBy===field&&(this.tableSortExplicit||(['allTracks','liked'].includes(this.currentView.type)||this.currentView.type==='playlist'&&!playlistContext?.manualOrder));
-      button.parentElement.setAttribute('aria-sort',active?(this.sortAsc?'ascending':'descending'):'none');
-      if(active){const arrow=document.createElement('span');arrow.className='track-sort-direction';arrow.setAttribute('aria-hidden','true');arrow.textContent=this.sortAsc?'▴':'▾';button.append(arrow);}
+      const isolated=['album','search'].includes(this.currentView.type);
+      const ascending=isolated?this.currentView.sort?.asc:this.sortAsc;
+      const field=button.dataset.trackSort,active=isolated?this.currentView.sort?.field===field:this.sortBy===field&&(this.tableSortExplicit||(['allTracks','liked'].includes(this.currentView.type)||this.currentView.type==='playlist'&&!playlistContext?.manualOrder));
+      button.parentElement.setAttribute('aria-sort',active?(ascending?'ascending':'descending'):'none');
+      if(active){const arrow=document.createElement('span');arrow.className='track-sort-direction';arrow.setAttribute('aria-hidden','true');arrow.textContent=ascending?'▴':'▾';button.append(arrow);}
       button.onclick=()=>changeTrackSort(this,field);
     }
 
@@ -59,10 +64,11 @@ export function createTrackTable(tracks, playlistContext = null) {
       row.dataset.trackId = track.id;
       row.setAttribute('role','row');row.setAttribute('aria-rowindex',String(index+2));
       const pending=this.pendingPlayback?.id===track.id;row.setAttribute('aria-busy',String(pending));row.classList.toggle('track-pending',pending&&this.playbackLoadingVisible);
+      const check = `<label class="track-select-wrap"><input type="checkbox" class="track-select" aria-label="Выбрать ${this.escapeHTML(track.title)}"><span aria-hidden="true"></span></label>`;
 
       row.innerHTML = `
         <div class="track-col-num">
-          <label class="track-select-wrap"><input type="checkbox" class="track-select" aria-label="Выбрать ${this.escapeHTML(track.title)}"></label>
+          ${this.isMobile ? '' : check}
           <span class="track-number">${index + 1}</span>
           <button class="track-row-play" title="Воспроизвести" aria-label="Воспроизвести">
             <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
@@ -88,11 +94,12 @@ export function createTrackTable(tracks, playlistContext = null) {
           <button class="track-menu-btn" data-track-id="${track.id}" title="Ещё">
             <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor"><path d="M3 9.5a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3zm5 0a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3zm5 0a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3z"/></svg>
           </button>
+          ${this.isMobile ? check : ''}
         </div>
       `;
 
       mountCover(row.querySelector('.track-mini-thumb'),track,virtual || index < 12);
-      row.classList.toggle('track-selected',selection.state.ids.has(track.id));row.setAttribute('aria-selected',String(selection.state.ids.has(track.id)));row.querySelector('.track-select').checked=selection.state.ids.has(track.id);
+      selection.syncRow(row);
       decorateTrackState(this,row,track);
       if(!this.isMobile){row.draggable=true;row.addEventListener('dragstart',event=>{const ids=selection.state.ids.has(track.id)?tracks.filter(t=>selection.state.ids.has(t.id)).map(t=>t.id):[track.id];event.dataTransfer.setData('application/x-playerium-tracks',JSON.stringify(ids));if(playlistContext)event.dataTransfer.setData('application/x-playerium-playlist',playlistContext.id);event.dataTransfer.effectAllowed='copyMove';});}
       for(const cell of row.children)cell.setAttribute('role','cell');
@@ -112,32 +119,27 @@ export function createTrackTable(tracks, playlistContext = null) {
       playButton.setAttribute('aria-label', playButton.title);
 
       row.querySelector('.track-download-btn')?.addEventListener('click',async e=>{
-        e.stopPropagation();const task=this.music.ensureTrack(track);decorateTrackState(this,row,track,true);try{await task;this.showToast('Трек сохранён','success');this.refreshCurrentView();}
+        e.stopPropagation();const task=this.music.ensureTrack(track);decorateTrackState(this,row,track,true);try{await task;this.showToast('Трек сохранён','success');if(this.searchSession?.saved)this.searchSession.saved();else this.refreshCurrentView();}
         catch(error){this.showToast(error.message,'error');}finally{if(row.isConnected)decorateTrackState(this,row,track);}
       });
       if(this.music?.downloads.has(track.id)){row.dataset.downloading='true';const download=row.querySelector('.track-download-btn');if(download)download.disabled=true;}
 
       // Context menu
       const moreBtn = row.querySelector(".track-menu-btn");
-      moreBtn.addEventListener("click", (e) => {
-        e.stopPropagation();
-        if (this.isMobile) {
-          this.showMobileTrackOptionsSheet(track, index, tracks, playlistContext);
-        } else {
-          const rect=moreBtn.getBoundingClientRect();
-          this.showTrackContextMenu(e.clientX||rect.right, e.clientY||rect.bottom, track, playlistContext);
-        }
-      });
-      row.addEventListener("contextmenu", (e) => {
-        e.preventDefault();
-        if(this.isMobile&&selection.state.ids.size)return;
-        if (this.isMobile) {
-          this.showMobileTrackOptionsSheet(track, index, tracks, playlistContext);
-        } else {
-          const rect=moreBtn.getBoundingClientRect();
-          this.showTrackContextMenu(e.clientX||rect.right, e.clientY||rect.bottom, track, playlistContext);
-        }
-      });
+      const menu = event => {
+        event.preventDefault();
+        event.stopPropagation();
+        if (this.isMobile && event.type === 'contextmenu' && (selection.state.active || selection.suppressMenu())) return;
+        const rect = moreBtn.getBoundingClientRect();
+        const x = event.clientX || rect.right, y = event.clientY || rect.bottom;
+        const anchor = event.type === 'contextmenu' ? {getBoundingClientRect:()=>({left:x,top:y,bottom:y})} : moreBtn;
+        if (selection.menu(track, anchor)) return;
+        const options = {...selection.trackMenuOptions, opener:event.type==='contextmenu' ? row : moreBtn};
+        if (this.isMobile) this.showMobileTrackOptionsSheet(track,index,tracks,playlistContext,options);
+        else this.showTrackContextMenu(x,y,track,playlistContext,options);
+      };
+      moreBtn.addEventListener('click', menu);
+      row.addEventListener('contextmenu', menu);
 
       row.tabIndex = 0;
       row.setAttribute("aria-label", `${track.title}, ${track.artist}`);

@@ -32,7 +32,10 @@ export function applyTheme(id,persist=true){
  for(const [key,value] of Object.entries(p))root.style.setProperty('--sounder-'+key.replace(/_/g,'-'),value);
  root.dataset.theme=theme.id;root.style.colorScheme=theme.scheme;
  document.querySelectorAll('meta[name="theme-color"]').forEach(meta=>meta.content=p.bg);document.querySelector('meta[name="color-scheme"]')?.setAttribute('content',theme.scheme);
- if(persist)try{localStorage.setItem('playerium_theme',theme.id);}catch{}
+ if(persist)try{
+  localStorage.setItem('playerium_theme',theme.id);
+  window.dispatchEvent(new Event('playerium-theme-selected'));
+ }catch{}
  return theme;
 }
 applyTheme(currentTheme().id,false);

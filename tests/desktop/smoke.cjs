@@ -27,8 +27,18 @@ const watchdog = setTimeout(() => { console.error('Electron runtime verification
     assert.equal(identity.session,identity.profile);
     assert.ok(['Playerium','Проигрыватель'].includes(identity.name));
     await win.waitForFunction(name=>document.title===name,identity.name);
-    if(process.platform==='win32')assert.equal(await win.locator('.window-brand span').textContent(),identity.name);
-    if(process.platform==='win32'){await win.locator('.window-frame').waitFor();await win.locator('[data-action="maximize"]').click();await win.waitForFunction(()=>document.querySelector('[data-action="maximize"]').getAttribute('aria-label')==='Восстановить окно');await win.locator('[data-action="maximize"]').click();assert.equal(await win.locator('[data-action="close"]').getAttribute('aria-label'),'Закрыть в трей');}
+    if(process.platform==='win32'){
+      await win.waitForFunction(()=>navigator.windowControlsOverlay.visible);
+      assert.equal(await win.locator('#mainTopbar #btnNavBack').count(),1);
+      assert.ok(await win.evaluate(()=>{
+        const area=navigator.windowControlsOverlay.getTitlebarAreaRect();
+        return document.getElementById('btnOpenSettings').getBoundingClientRect().right<=area.right;
+      }));
+      await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].maximize());
+      assert.ok(await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].isMaximized()));
+      await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].unmaximize());
+      assert.ok(await app.evaluate(({BrowserWindow})=>!BrowserWindow.getAllWindows()[0].isMaximized()));
+    }
     await app.evaluate(({dialog},folder)=>{dialog.showOpenDialog=async()=>({canceled:false,filePaths:[folder]});},folder);
     await win.evaluate(()=>window.playerApp.selectMusicFolder());
     const tracks=await win.evaluate(()=>window.playerApp.library.getTracks().map(t=>({title:t.title,duration:t.duration,lyrics:t.lyrics,fileName:t.fileName})));

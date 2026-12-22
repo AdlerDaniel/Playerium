@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="ru">
+<html lang="ru" class="starting">
 <head>
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data: https:; media-src 'self' blob: playerium-audio:; connect-src 'self' https://a223539ccf6caa2d76459c9727d276e6.r2.cloudflarestorage.com https://aihorde.net https://api.github.com https://lrclib.net https://api.lrcmux.dev https://api.lyrics.ovh; object-src 'none'; base-uri 'none'; frame-src 'none'">
   <meta charset="UTF-8">
@@ -29,7 +29,6 @@
   <link rel="stylesheet" href="css/search.css">
   <link rel="stylesheet" href="css/spotify-surfaces.css">
   <link rel="stylesheet" href="css/themes.css">
-  <link rel="stylesheet" href="css/window-frame.css">
   <link rel="stylesheet" href="css/loading.css">
   <link rel="stylesheet" href="css/sidebar-collapse.css">
   <link rel="stylesheet" href="css/visual-test.css">
@@ -39,8 +38,14 @@
     <link rel="stylesheet" href="css/sounder-refresh.css">
   <link rel="stylesheet" href="css/track-editor.css">
   <link rel="stylesheet" href="css/lyrics-player.css">
+  <link rel="stylesheet" href="css/window-frame.css">
+  <link rel="stylesheet" href="css/playlist-transfer.css">
+  <link rel="stylesheet" href="css/wifi.css">
+  <link rel="stylesheet" href="css/desktop-intro.css">
+  <link rel="stylesheet" href="css/discovery.css">
 </head>
 <body class="interface-refresh">
+  <script type="module" src="js/desktop-intro.js"></script>
   <div id="app">
         <header class="topbar" id="mainTopbar">
           <div class="topbar-left">
@@ -52,7 +57,7 @@
               <span class="search-icon">
                 <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor"><path d="M10.533 1.279c-5.18 0-9.407 4.14-9.407 9.279s4.226 9.279 9.407 9.279c2.234 0 4.29-.77 5.907-2.058l4.353 4.353a1 1 0 1 0 1.414-1.414l-4.344-4.344a9.157 9.157 0 0 0 2.077-5.816c0-5.14-4.226-9.279-9.407-9.279zm-7.407 9.279c0-4.006 3.302-7.279 7.407-7.279s7.407 3.273 7.407 7.279-3.302 7.279-7.407 7.279-7.407-3.273-7.407-7.279z"/></svg>
               </span>
-              <input type="text" class="search-input" id="mainSearchInput" placeholder="Что хочешь включить?" autocomplete="off" spellcheck="false">
+              <input type="text" class="search-input" id="mainSearchInput" aria-label="Поиск музыки" placeholder="Что хочешь включить?" autocomplete="off" spellcheck="false">
               <button class="search-clear-btn" id="searchClearBtn" title="Очистить поиск">
                 <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><path d="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
               </button>
@@ -78,10 +83,10 @@
 
 
         <div class="content-history">            <div class="history-nav">
-              <button class="nav-circle-btn" id="btnNavBack" data-tooltip="Назад" disabled>
+              <button class="nav-circle-btn" id="btnNavBack" data-tooltip="Назад" aria-label="Назад" disabled>
                 <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path d="M15.41 7.41L14 6l-6 6 6 6 1.41-1.41L10.83 12z"/></svg>
               </button>
-              <button class="nav-circle-btn" id="btnNavForward" data-tooltip="Вперед" disabled>
+              <button class="nav-circle-btn" id="btnNavForward" data-tooltip="Вперёд" aria-label="Вперёд" disabled>
                 <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path d="M10 6L8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z"/></svg>
               </button>
             </div></div>

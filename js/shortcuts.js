@@ -28,6 +28,7 @@ export class ShortcutsManager {
         if (sheet) { sheet.remove(); return; }
         const fullscreen = document.getElementById('mobileFullscreenPlayer');
         if (fullscreen?.classList.contains('active')) { fullscreen.classList.remove('active'); return; }
+        if(this.ui.listTrackSelection?.close())return;
         this.ui.closeModals();
         this.ui.closeContextMenu();
         return;

@@ -1,8 +1,7 @@
 const { contextBridge, ipcRenderer } = require('electron');
 contextBridge.exposeInMainWorld('electronAPI', {
-  getWindowState:()=>ipcRenderer.invoke('window:state'),
-  windowControl:action=>ipcRenderer.invoke('window:control',action),
-  onWindowState:callback=>{const listener=(_event,state)=>callback(state);ipcRenderer.on('window:state',listener);return()=>ipcRenderer.removeListener('window:state',listener);},
+  usesWindowControlsOverlay: process.platform === 'win32',
+  setWindowColors: (background, text) => ipcRenderer.invoke('window:colors', background, text),
   selectFolder: () => ipcRenderer.invoke('dialog:openDirectory'),
   watchFolder: path => ipcRenderer.invoke('folder:watch', path),
   unwatchFolder: path => ipcRenderer.invoke('folder:unwatch', path),

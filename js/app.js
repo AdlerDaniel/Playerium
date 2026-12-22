@@ -1,3 +1,5 @@
+import {restoreSort} from './sort-preferences.js';
+import {startWifi,migrateRust} from './wifi-sync.js';
 import { bindUpdateController } from "./update-controller.js";
 import './input-modality.js';
 import {updateProfileAvatar} from './profile-avatar.js';
@@ -36,22 +38,44 @@ class App {
     try {
       // Expose globally for native Android WebView bridge & Electron IPC
       window.playerApp = this;
-      initWindowFrame().catch(console.warn);
+      initWindowFrame();
 
       updateProfileAvatar();
+      await migrateRust(this.library);
+      window.desktopIntro?.stage('Открываем медиатеку…');
       await this.library.init();
+      window.desktopIntro?.stage('Загружаем обложки…');
       await hydratePortraits(this.library);
       await hydrateCollectionArtwork(this.library);
+      // Build the first desktop view from one snapshot. Folder scans and download
+      // restoration otherwise toggle importing and replace the same rows repeatedly.
+      const desktop=!!window.electronAPI?.watchFolder;
+      if(desktop){
+        window.desktopIntro?.stage('Проверяем папки с музыкой…');
+        this.library.initialScan=true;
+        const scan=Promise.allSettled([this.library.initFolderWatchers(),this.music.restore()])
+          .then(results=>{
+            for(const result of results)if(result.status==='rejected')console.warn(result.reason);
+            this.library.initialScan=false;
+            this.library.onLibraryChanged?.();
+          });
+        // A sleeping network drive must not keep the player behind the splash.
+        let timeout;
+        await Promise.race([scan,new Promise(resolve=>{timeout=setTimeout(resolve,3000);})]);
+        clearTimeout(timeout);
+      }
       const previousNativeUris = new Map(this.library.getTracks().map(track => [track.id,track.nativeUri]));
       // Android can relocate old downloads before exposing playable library rows.
       const restoreTask=window.AndroidBridge?this.music.restore():null;
+      window.desktopIntro?.stage('Готовим плеер…');
+      restoreSort(this.ui);
       this.player.loadSavedPreferences();
       this.ui.init();
       installVisualExperience(this.ui);
       installInterfaceV2(this.ui);
       installInterfaceRefresh(this.ui);
       this.albumArt=installAlbumArtGenerator(this.ui);
-      if(!window.AndroidBridge)this.music.restore();
+      if(!window.AndroidBridge&&!desktop)this.music.restore();
       if (window.AndroidBridge?.getPlaybackState) {
         let relocated = false;
         const restorePlayback = () => {
@@ -107,8 +131,7 @@ class App {
           }
         });
 
-        // Initialize watchers for saved folder playlists
-        this.library.initFolderWatchers();
+        if(!desktop)this.library.initFolderWatchers();
       }
 
       // Android folder watcher callback
@@ -116,9 +139,12 @@ class App {
         this.library.initFolderWatchers();
       }
 
+      startWifi(this).catch(console.warn);
+      window.desktopIntro?.finish();
       console.log("Playerium initialized successfully.");
       setTimeout(()=>this.music.repairCovers().catch(console.warn),1000);
     } catch (e) {
+      window.desktopIntro?.fail();
       console.error("Failed to start Playerium:", e);
       const container=document.getElementById('mainViewContent');container.replaceChildren();const message=document.createElement('p');message.className='artist-profile-status';message.textContent='Не удалось загрузить медиатеку. Попробуйте открыть приложение ещё раз.';container.append(message);
     }
@@ -140,7 +166,7 @@ class App {
     if (res.addedCount > 0) this.ui.showToast(`В «Добавленные» добавлено ${res.addedCount} треков`, "success");
 
     this.ui.renderSidebar();
-    this.ui.refreshCurrentView();
+    this.ui.refreshCurrentView({background:true});
   }
 
   /**

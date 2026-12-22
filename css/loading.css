@@ -12,3 +12,5 @@
 .artist-profile-status.loading-indicator{padding:16px 24px;min-height:48px}.song-search-status.loading-indicator{min-height:32px;margin-bottom:12px}
 @media(prefers-reduced-motion:reduce){.loading-wheel,.track-pending .track-mini-thumb:after{animation:none;border-style:dotted}}
 @media(max-width:768px){.artist-profile-status.loading-indicator{padding-inline:0}.loading-rows{padding-inline:0}}
+
+.cover-revealing { background-color: var(--surface-control, var(--sp-dark-600)); }

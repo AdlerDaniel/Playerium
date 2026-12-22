@@ -18,7 +18,7 @@ async function setup(page,mobile){
       if(op==='download'){if(window.failDownload)throw Error('Аудиосервис ограничил доступ к этой записи. Попробуйте другую сеть или VPN.');return {name:'Tenke.mp3',fullPath:'/Music/Tenke.mp3',folderSource:'/Music',folderName:'Music',downloadId:'song_ab12',size:100,lastModified:1,metadata:{title:'Tenke',artist:'747',album:'Tenke',duration:452}};}
     },getMetadata:async()=>({}),getAudioSource:async()=>'',watchFolder:async()=>[],onFolderUpdated:()=>{}};
   });
-  await page.goto('/');await page.waitForFunction(()=>window.playerApp?.library.db);
+  await page.goto('/');await page.waitForFunction(()=>window.playerApp?.library.db&&!document.querySelector('#desktop-intro'));
   if(mobile)await page.locator('#mobileNavSearch').click();else await page.evaluate(()=>window.playerApp.ui.navigateTo({type:'search',title:'Поиск'}));
   return errors;
 }
@@ -72,7 +72,7 @@ test('Дорофеева 747 shows its catalog cover before a song has been down
   await expect.poll(()=>page.locator('.track-mini-thumb img').evaluate(img=>img.naturalWidth)).toBeGreaterThan(0);expect(await page.evaluate(()=>window.musicCalls.some(c=>c.op==='download'))).toBe(false);
 });
 
-for(const mobile of [false,true])test(`artist profile, guest credits, popularity without collection navigation on ${mobile?'phone':'desktop'}`,async({page})=>{
+for(const mobile of [false,true])test(`artist profile, guest credits, popularity and album navigation on ${mobile?'phone':'desktop'}`,async({page})=>{
   const errors=await setup(page,mobile);
   await page.evaluate(()=>{
     const original=window.electronAPI.musicRequest;
@@ -93,9 +93,41 @@ for(const mobile of [false,true])test(`artist profile, guest credits, popularity
   await expect(page.locator('.search-compact-table .track-name').first()).toHaveText('Hit song');
   await page.getByRole('tab',{name:'Исполнители',exact:true}).click();await page.locator('.search-entity-card.artists').filter({hasText:'DOROFEEVA'}).click();
   await expect(page.locator('.artist-profile .view-title')).toHaveText('DOROFEEVA');
+  const portrait=page.locator('.artist-profile .artist-hero-art');
+  await expect(portrait).toBeVisible();
+  await expect(portrait).toHaveCSS('position','relative');
+  const art=await portrait.boundingBox(),title=await page.locator('.artist-profile .view-title').boundingBox();
+  expect(Math.abs(art.width-art.height)).toBeLessThan(1);
+  expect(art.x+art.width).toBeLessThan(title.x);
   await expect(page.locator('.artist-profile .track-name').first()).toHaveText('Hit song');
   await expect(page.locator('.artist-profile')).toContainText('Совместные записи');await expect(page.locator('.artist-profile')).not.toContainText('Unrelated');
   await expect(page.locator('.artist-discography')).toHaveCount(0);
-  await expect(page.getByRole('tab',{name:'Альбомы',exact:true})).toHaveCount(0);
+  await expect(page.getByRole('tab',{name:'Альбомы',exact:true})).toHaveCount(1);
+  await page.getByRole('tab',{name:'Альбомы',exact:true}).click();
+  await expect(page.locator('.artist-releases .albums').first()).toContainText('Album');
   expect(await page.evaluate(()=>window.musicCalls.some(c=>c.op==='download'))).toBe(false);expect(errors).toEqual([]);
+});
+
+test('narrow search keeps one gutter, visible tabs and distinct tap targets',async({page})=>{
+  await setup(page,true);
+  for(const width of [320,390]){
+    await page.setViewportSize({width,height:760});
+    const input=page.locator('.mobile-search-input');
+    await input.fill('747');
+    await input.press('Enter');
+    const row=page.locator('.song-search-results .track-row').first();
+    await expect(row).toBeVisible();
+    const box=await page.locator('.mobile-search-bar-box').boundingBox();
+    expect(box.x).toBe(12);
+    expect(box.width).toBe(width-24);
+    const save=await row.locator('.track-download-btn').boundingBox();
+    const menu=await row.locator('.track-menu-btn').boundingBox();
+    expect(save.width).toBeGreaterThanOrEqual(44);
+    expect(menu.width).toBeGreaterThanOrEqual(44);
+    expect(save.x+save.width).toBeLessThanOrEqual(menu.x);
+    const last=page.getByRole('tab',{name:'Плейлисты',exact:true});
+    await last.click();
+    await expect(last).toBeInViewport({ratio:1});
+    await page.getByRole('tab',{name:'Все',exact:true}).click();
+  }
 });

@@ -34,7 +34,12 @@ test('mobile home, album layout, manual collage, and two-way track sorting',asyn
  await expect(page.locator('.content-history')).toBeHidden();
  await expect(page.getByRole('button',{name:'Назад',exact:true})).toHaveCount(1);
  await expect(album.locator('.view-header-cover')).toBeVisible();
- await expect(album.locator('.mobile-album-stats')).toContainText('3 треков');
+ await expect(album.locator('.mobile-album-stats')).toContainText('3 трека');
+ const counts=await page.evaluate(async()=>{
+  const {formatTrackCount}=await import('/js/track-count.js');
+  return [1,3,5,11,14,21,24,25].map(count=>formatTrackCount(count).replace(/\u00a0/g,' '));
+ });
+ expect(counts).toEqual(['1 трек','3 трека','5 треков','11 треков','14 треков','21 трек','24 трека','25 треков']);
  const boxes=await album.evaluate(el=>['.mobile-album-heading','.view-header-cover','.mobile-album-tools','.mobile-album-stats','.mobile-album-playback','.collection-more','.view-title','.mobile-album-back'].map(s=>el.querySelector(s).getBoundingClientRect().toJSON()));
  expect(boxes[0].bottom).toBeLessThan(boxes[1].top);
  expect(boxes[5].left).toBeGreaterThanOrEqual(boxes[6].right);
@@ -93,6 +98,17 @@ test('mobile artwork card is between lyrics and queue; back restores the song',a
  const control=await page.locator('.mobile-fs-utils').evaluate(el=>[...el.children].map(n=>n.getBoundingClientRect().toJSON()));
  expect(control[0].right).toBeLessThan(control[1].left);
  expect(control[1].right).toBeLessThan(control[2].left);
+ await page.locator('#btnMobileFsQueue').click();
+ const queue=page.locator('#rightPanelContent');
+ await expect(queue.getByRole('heading',{name:'Далее',exact:true})).toBeVisible();
+ await expect(queue.locator('.queue-item.current .queue-item-title')).toHaveText('Alpha');
+ await expect(queue.locator('.next-song-card')).toHaveCount(0);
+ await expect(queue.locator('.queue-list .queue-item-title')).toHaveText(['Zulu','Beta']);
+ await queue.getByRole('button',{name:'Удалить из очереди Zulu'}).click();
+ await expect(queue.locator('.queue-list .queue-item-title')).toHaveText(['Beta']);
+ await page.keyboard.press('Escape');
+ await expect(page.locator('#btnMobileFsQueue')).toBeFocused();
+ await expect(card).toContainText('Beta');
  await page.locator('#btnMobileCinema').click();await expect(page.locator('.lyrics-player')).toBeVisible();
  expect(await page.evaluate(()=>window.playerApp.ui.handleBack())).toBe(true);
  await expect(page.locator('.lyrics-player')).toHaveCount(0);
@@ -163,4 +179,74 @@ test('mobile playlist begins with one back button and uses the theme accent for 
   return colors;
  });
  for(const [more,play,accent] of fills)expect([more,play]).toEqual([accent,accent]);
+});
+
+test('desktop artwork replaces its skeleton after decode and spotlight follows the mouse',async({page})=>{
+ await prepare(page,false);
+ const coverUrl='https://artwork.playerium.test/added.png';
+ let show;const pending=new Promise(resolve=>{show=resolve;});
+ await page.route(coverUrl,async route=>{await pending;await route.fulfill({path:'assets/icon.png',contentType:'image/png'});});
+ try{
+  await page.evaluate(url=>{
+   const {library,ui}=window.playerApp;
+   Object.assign(library.addedArtwork,{coverType:'custom',coverUrl:url,updatedAt:Date.now()});
+   ui.renderSidebar();
+  },coverUrl);
+  const album=page.locator('.library-album[aria-label=Добавленные]');
+  const cover=album.locator('.item-thumb');
+  await expect(cover).toHaveClass(/cover-loading/);
+  await cover.evaluate(el=>{
+   window.coverReveal=new Promise(resolve=>{
+    const observer=new MutationObserver(()=>{
+     if(!el.classList.contains('cover-revealing'))return;
+     observer.disconnect();resolve(el.querySelector('img').getAnimations().length);
+    });
+    observer.observe(el,{attributes:true,attributeFilter:['class']});
+   });
+  });
+  show();
+  expect(await page.evaluate(()=>window.coverReveal)).toBe(1);
+  await expect(cover).not.toHaveClass(/cover-loading|cover-revealing/);
+  expect(await cover.locator('img').evaluate(image=>image.naturalWidth)).toBeGreaterThan(0);
+  await album.hover({position:{x:12,y:12}});
+  await expect(album).toHaveClass(/spotlight-visible/);
+  const offset=()=>album.evaluate(el=>parseFloat(el.style.getPropertyValue('--spotlight-x')));
+  expect(await offset()).toBeCloseTo(12,0);
+  await album.hover({position:{x:26,y:12}});
+  await expect.poll(offset).toBeCloseTo(26,0);
+  await page.mouse.move(0,0);
+  await expect(album).not.toHaveClass(/spotlight-visible/);
+  await page.emulateMedia({reducedMotion:'reduce'});
+  await album.hover();
+  await expect(album).not.toHaveClass(/spotlight-visible/);
+ }finally{show();}
+});
+
+for(const mobile of [false,true])test('queue animates visible additions and removals while retaining playback ('+(mobile?'phone':'desktop')+')',async({page})=>{
+ await prepare(page,mobile);
+ const state=await page.evaluate(()=>{
+  const {player,ui,library}=window.playerApp;
+  player.queue=library.getTracks();
+  player.originalQueue=player.queue.slice();
+  player.queueIndex=0;player.currentTrack=player.queue[0];
+  ui.openRightPanel('queue');
+  const host=document.getElementById('rightPanelContent');
+  const original=player.currentTrack.id;
+  player.addToQueue({...player.currentTrack,id:'new-entry',title:'New entry'});
+  const added=[...host.querySelectorAll('[data-queue-key]')].find(row=>row.querySelector('.queue-item-title').textContent==='New entry');
+  const animated=added.getAnimations().length;
+  player.removeFromQueue(Number(added.dataset.queueIdx));
+  const exit=host.querySelector('.queue-exit');
+  return {animated,exit:exit?.getAttribute('aria-hidden'),playingSame:player.currentTrack.id===original};
+ });
+ expect(state).toEqual({animated:1,exit:'true',playingSame:true});
+ await expect(page.locator('.queue-exit')).toHaveCount(0);
+ await expect(page.locator('#rightPanelContent [data-queue-key]')).toHaveCount(2);
+ await page.emulateMedia({reducedMotion:'reduce'});
+ const animations=await page.evaluate(()=>{
+  const {player}=window.playerApp;
+  player.addToQueue({...player.currentTrack,id:'reduced-entry',title:'Reduced entry'});
+  return [...document.querySelectorAll('#rightPanelContent [data-queue-key]')].flatMap(row=>row.getAnimations()).length;
+ });
+ expect(animations).toBe(0);
 });

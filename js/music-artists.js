@@ -9,7 +9,7 @@ export function belongsToArtist(track,artist) {
 }
 export function artistResults(groups,tracks,query) {
   const results=new Map(),tokens=normalizeSearch(query).split(' ').filter(Boolean);
-  for(const artist of [...groups.flat(),...tracks.flatMap(t=>artistCredits(t).map(name=>({name,pictureUrl:t.pictureUrl})))]) {
+  for(const artist of [...groups.flat(),...tracks.flatMap(t=>artistCredits(t).map(name=>({name,pictureUrl:t.pictureUrl,portraitUrl:name===t.artist?t.artistPortrait:null})))]) {
     if(!artist?.name||!tokens.every(t=>normalizeSearch(artist.name).includes(t)))continue;
     const key=artistKey(artist.name),previous=results.get(key);
     if(!previous)results.set(key,{...artist});
@@ -19,7 +19,7 @@ export function artistResults(groups,tracks,query) {
   return [...results.values()].sort((a,b)=>Number(normalizeSearch(b.name)===normalizeSearch(query))-Number(normalizeSearch(a.name)===normalizeSearch(query))||(b.fans||0)-(a.fans||0)).slice(0,60);
 }
 export function catalogArtists(provider,data) {
-  if(provider==='deezerArtists')return (data?.data||[]).map(a=>({name:a.name,deezerId:a.id,pictureUrl:a.picture_big||a.picture_medium,fans:a.nb_fan||0}));
+  if(provider==='deezerArtists')return (data?.data||[]).map(a=>({name:a.name,deezerId:a.id,pictureUrl:a.picture_xl||a.picture_big||a.picture_medium,portraitUrl:a.picture_xl||a.picture_big||a.picture_medium,fans:a.nb_fan||0}));
   if(provider==='itunesArtists')return (data?.results||[]).filter(a=>a.artistName&&a.artistId).map(a=>({name:a.artistName,itunesId:a.artistId}));
   return [];
 }

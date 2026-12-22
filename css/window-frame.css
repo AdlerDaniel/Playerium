@@ -1,4 +1,168 @@
-.window-frame{height:36px;display:flex;align-items:center;justify-content:space-between;background:var(--sp-black);color:var(--sp-text-secondary);-webkit-app-region:drag;user-select:none}
-.window-brand{display:flex;align-items:center;gap:8px;padding-left:14px;font-size:12px;font-weight:600}.window-brand img{width:18px;height:18px}
-.window-controls{display:flex;align-self:stretch;-webkit-app-region:no-drag}.window-controls button{width:46px;border:0;border-radius:0;background:transparent;color:inherit;display:grid;place-items:center}.window-controls button:hover{background:var(--sp-dark-600);color:var(--sp-text-primary)}.window-controls button[data-action=close]:hover{background:#c42b1c;color:white}.window-controls svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1}
-body.custom-window #app{height:calc(100vh - 36px);height:calc(100dvh - 36px)}body.custom-window.window-fullscreen #app{height:100vh;height:100dvh}
+@import "./desktop-home.css";
+
+.window-controls-overlay #mainTopbar {
+  box-sizing: border-box;
+  height: 48px !important;
+  flex: 0 0 48px;
+  display: flex;
+  gap: 8px;
+  padding: 0 calc(100% - env(titlebar-area-width, 100%) + 8px) 0 8px !important;
+  background: var(--sounder-bg) !important;
+  backdrop-filter: none !important;
+  -webkit-app-region: drag;
+}
+
+.window-controls-overlay #mainTopbar :is(button, input, .library-albums) {
+  -webkit-app-region: no-drag;
+}
+
+.window-controls-overlay #mainTopbar .topbar-left {
+  display: flex;
+  flex: 0 1 472px;
+  gap: 8px;
+}
+
+.window-controls-overlay #mainTopbar .history-nav {
+  display: flex !important;
+  gap: 0;
+}
+
+.window-controls-overlay .history-nav .nav-circle-btn {
+  width: 40px;
+  height: 40px;
+  background: transparent;
+}
+
+.window-controls-overlay #mainTopbar .global-home-btn {
+  width: 40px;
+  height: 40px;
+}
+
+.window-controls-overlay #mainTopbar .search-input {
+  height: 38px;
+  font-size: 14px;
+}
+
+.window-controls-overlay #mainTopbar .topbar-right {
+  flex: 0 1 auto;
+  width: auto;
+  min-width: 92px;
+  max-width: 40%;
+  margin-left: 0;
+  gap: 8px;
+}
+
+.window-controls-overlay .window-drag-space {
+  flex: 1 0 24px;
+  align-self: stretch;
+}
+
+.window-controls-overlay #mainTopbar .top-library {
+  flex: 0 1 auto;
+  gap: 4px;
+}
+
+.window-controls-overlay #mainTopbar :is(.library-create, #btnOpenSettings) {
+  flex: 0 0 40px;
+  width: 40px;
+  min-width: 40px;
+  height: 40px;
+  min-height: 40px;
+}
+
+.window-controls-overlay #mainTopbar .library-album {
+  flex-basis: 36px;
+  width: 36px;
+  height: 36px;
+  min-height: 36px;
+}
+
+.window-controls-overlay .cinema-overlay.lyrics-player {
+  top: env(titlebar-area-height, 0px);
+}
+
+.window-controls-overlay .lyrics-player .lyrics-layout {
+  height: 100%;
+  max-height: 100%;
+}
+
+@media (max-width: 768px) {
+  .window-controls-overlay :is(.mobile-mini-player, .mobile-nav-bar, .mobile-fullscreen-player) {
+    display: none !important;
+  }
+  .window-controls-overlay .main-view {
+    padding-bottom: 0 !important;
+  }
+  .window-controls-overlay .right-panel:not(.hidden) {
+    position: relative;
+    inset: auto;
+    width: min(320px, 42%) !important;
+    height: auto;
+    z-index: auto;
+  }
+}
+
+/* The Windows host reserves the right end of the existing navigation row. */
+body.rust-frame #mainTopbar {
+  padding-right: 152px !important;
+  user-select: none;
+}
+.rust-frame #mainTopbar .topbar-left { min-width: 280px; }
+.rust-frame #mainTopbar .history-nav,
+.rust-frame #mainTopbar .global-home-btn { flex-shrink: 0; }
+.rust-frame #mainTopbar .window-drag-space { flex-basis: 48px; }
+.rust-frame #mainTopbar .topbar-right { min-width: 138px; }
+.rust-frame .cinema-overlay.lyrics-player { top: 48px; }
+.frame-buttons {
+  position: fixed;
+  top: 0;
+  right: 0;
+  z-index: 2147483645;
+  display: flex;
+  align-items: center;
+  height: 48px;
+  color: var(--sp-text-primary, white);
+}
+.frame-buttons::before {
+  content: '';
+  height: 20px;
+  width: 1px;
+  background: currentColor;
+  opacity: .14;
+  margin-right: 5px;
+}
+.frame-buttons button {
+  display: grid;
+  place-items: center;
+  width: 46px;
+  height: 100%;
+  border: none;
+  border-radius: 0;
+  padding: 0;
+  background: transparent;
+  color: inherit;
+  cursor: default;
+}
+.frame-buttons svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.2; }
+.frame-buttons button:hover { background: color-mix(in srgb, currentColor 11%, transparent); }
+.frame-buttons [data-action="close"]:hover { background: #c42b36; color: white; }
+.frame-buttons button:active svg { opacity: .65; }
+.frame-buttons button:focus-visible { outline: 2px solid currentColor; outline-offset: -4px; }
+.frame-expanded .frame-buttons rect,
+body:not(.frame-expanded) .frame-buttons rect + path,
+.frame-expanded .frame-grip { display: none; }
+.frame-grip { position: fixed; z-index: 2147483646; }
+.frame-grip:is([data-edge="n"], [data-edge="s"]) { left: 0; right: 0; height: 4px; }
+.frame-grip:is([data-edge="w"], [data-edge="e"]) { top: 0; bottom: 0; width: 4px; }
+.frame-grip[data-edge^="n"] { top: 0; }
+.frame-grip[data-edge^="s"] { bottom: 0; }
+.frame-grip[data-edge$="w"] { left: 0; }
+.frame-grip[data-edge$="e"] { right: 0; }
+.frame-grip:is([data-edge="ne"], [data-edge="nw"], [data-edge="se"], [data-edge="sw"]) { width: 8px; height: 8px; }
+
+/* Rust handles dragging explicitly. Do not assign competing native hit regions. */
+.rust-frame #mainTopbar, .rust-frame .frame-buttons { -webkit-app-region:no-drag }
+body.rust-frame .frame-buttons { z-index:2147483647 }
+body.rust-frame .frame-buttons::before { pointer-events:none }
+body.rust-frame .frame-buttons button {transition:none!important;animation:none!important;transform:none!important;touch-action:manipulation}
+.frame-buttons svg {pointer-events:none}

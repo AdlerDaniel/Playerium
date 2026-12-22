@@ -37,6 +37,9 @@ public class MediaNotificationService extends MediaSessionService {
     private static final SessionCommand REPEAT=new SessionCommand("playerium.REPEAT",android.os.Bundle.EMPTY);
     private static volatile String stateSnapshot = "{}";
     private static final AtomicReference<String> pendingQueue = new AtomicReference<>();
+    static void warm(Context context) {
+        if(instance==null)context.startService(new Intent(context,MediaNotificationService.class));
+    }
     static void resumeIfSaved(Context context) {
         if("{}".equals(stateSnapshot)&&!context.getSharedPreferences("playerium_playback",MODE_PRIVATE).getString("queue","").isEmpty())
             context.startService(new Intent(context,MediaNotificationService.class));
@@ -94,6 +97,7 @@ public class MediaNotificationService extends MediaSessionService {
         super.onCreate();
         instance=this;
         playbackPrefs=getSharedPreferences("playerium_playback",MODE_PRIVATE);
+        try{JSONArray history=new JSONArray(playbackPrefs.getString("smartShuffle","[]"));for(int i=0;i<history.length();i++)listened.add(history.getString(i));}catch(Exception ignored){}
 
         PlaybackCrossfade.Deck initial = createDeck();
         player = initial.player;
@@ -143,7 +147,8 @@ public class MediaNotificationService extends MediaSessionService {
                 else error="Не удалось воспроизвести файл. Попробуйте выбрать его снова.";
                 player.pause(); // An unreadable playlist must not create an endless retry loop.
             }
-            @Override public void onMediaItemTransition(MediaItem item,int reason){applyTrackVolume();refreshArtwork();}
+            @Override public void onMediaItemTransition(MediaItem item,int reason){applyTrackVolume();refreshArtwork();rememberPlaying();}
+            @Override public void onIsPlayingChanged(boolean playing){if(playing){confirmHandoff();rememberPlaying();}}
             @Override public void onPositionDiscontinuity(Player.PositionInfo old,Player.PositionInfo next,int reason){crossfade.discontinuity(old,next,reason);}
             @Override public void onPlayWhenReadyChanged(boolean play,int reason){if(!play)crossfade.cancel();crossfade.wake();}
             @Override public void onPlaybackSuppressionReasonChanged(int reason){if(reason!=Player.PLAYBACK_SUPPRESSION_REASON_NONE)crossfade.cancel();crossfade.wake();}
@@ -211,6 +216,68 @@ public class MediaNotificationService extends MediaSessionService {
         }
     }
 
+    // A separate muted decoder follows the source only while Connect is open.
+    // It never owns the session, requests audio focus or writes listening history.
+    private PlaybackCrossfade.Deck standby;
+    private final Runnable expireStandby=this::clearStandby;
+    private void clearStandby(){
+        handler.removeCallbacks(expireStandby);
+        PlaybackCrossfade.Deck old=standby;
+        standby=null;
+        if(old!=null)old.player.release();
+    }
+    static void prepareStandby(JSONObject data){
+        MediaNotificationService service=instance;
+        if(service==null)return;
+        try{service.followSource(data);}catch(Exception e){service.clearStandby();}
+    }
+    private void followSource(JSONObject data) throws Exception {
+        if(player.getPlayWhenReady()||!data.has("uri")){clearStandby();return;}
+        long position=data.getLong("position");
+        MediaItem.Builder builder=new MediaItem.Builder().setMediaId(data.getString("id")).setUri(data.getString("uri"));
+        long start=data.optLong("trimStart"),end=data.optLong("trimEnd");
+        if(end-start>=10)builder.setClippingConfiguration(new MediaItem.ClippingConfiguration.Builder()
+            .setStartPositionMs(start).setEndPositionMs(end).build());
+        MediaItem item=builder.build();
+        if(standby==null||!item.equals(standby.player.getCurrentMediaItem())){
+            clearStandby();
+            standby=createDeck();
+            standby.player.setVolume(0);
+            standby.player.setMediaItem(item,position);
+            standby.player.prepare();
+            standby.player.play();
+        }else if(standby.player.isPlaying()&&Math.abs(standby.player.getCurrentPosition()-position)>100){
+            standby.player.seekTo(position);
+        }
+        handler.removeCallbacks(expireStandby);
+        handler.postDelayed(expireStandby,3500);
+    }
+    private boolean takeStandby(JSONObject data,List<MediaItem> items,int index){
+        if(standby==null)return false;
+        MediaItem current=standby.player.getCurrentMediaItem(),target=items.get(index);
+        if(data.optJSONObject("ack")==null||!data.optBoolean("play")||!standby.player.isPlaying()||
+           current==null||!current.mediaId.equals(target.mediaId)||
+           !java.util.Objects.equals(current.localConfiguration,target.localConfiguration)||
+           !current.clippingConfiguration.equals(target.clippingConfiguration)||
+           Math.abs(standby.player.getCurrentPosition()-data.optLong("position"))>175){
+            clearStandby();return false;
+        }
+        PlaybackCrossfade.Deck next=standby;
+        standby=null;handler.removeCallbacks(expireStandby);
+        next.gain.setGain(trackGain(target));
+        // Keep the active media source and its advancing clock intact.
+        next.player.replaceMediaItem(0,target);
+        if(index>0)next.player.addMediaItems(0,items.subList(0,index));
+        if(index+1<items.size())next.player.addMediaItems(items.subList(index+1,items.size()));
+        crossfade.release();
+        crossfade=new PlaybackCrossfade(next.player,handler,this::prepareNextDeck,this::promoteDeck);
+        crossfade.setVolume(1); // Output volume belongs to STREAM_MUSIC.
+        handoffAck.set(data.optJSONObject("ack"));
+        promoteDeck(next);
+        rememberPlaying();
+        return true;
+    }
+
     private void promoteDeck(PlaybackCrossfade.Deck next) {
         ExoPlayer previous = player;
         previous.removeListener(playbackListener);
@@ -219,6 +286,7 @@ public class MediaNotificationService extends MediaSessionService {
         player = next.player;
         trackVolumeProcessor = next.gain;
         player.setAudioAttributes(playbackAttributes, true);
+        confirmHandoff();
         session.setPlayer(player);
         player.addListener(playbackListener);
         previous.release();
@@ -229,7 +297,12 @@ public class MediaNotificationService extends MediaSessionService {
     private androidx.media3.exoplayer.DefaultRenderersFactory renderers(TrackVolumeProcessor processor){
         return new androidx.media3.exoplayer.DefaultRenderersFactory(this){
             @Override protected androidx.media3.exoplayer.audio.AudioSink buildAudioSink(Context context,boolean floatOutput,boolean playbackParams){
-                return new androidx.media3.exoplayer.audio.DefaultAudioSink.Builder(context).setEnableFloatOutput(false).setEnableAudioTrackPlaybackParams(playbackParams).setAudioProcessors(new androidx.media3.common.audio.AudioProcessor[]{processor}).build();
+                androidx.media3.exoplayer.audio.AudioSink sink=new androidx.media3.exoplayer.audio.DefaultAudioSink.Builder(context).setEnableFloatOutput(false).setEnableAudioTrackPlaybackParams(playbackParams).setAudioProcessors(new androidx.media3.common.audio.AudioProcessor[]{processor}).build();
+                return new HandoffAudioSink(sink,started->{
+                    JSONObject ack=handoffAck.get();
+                    if(ack==null||trackVolumeProcessor!=processor||started<requestedStartAt||started-requestedStartAt>10000)return;
+                    if(handoffAck.compareAndSet(ack,null))sendStarted(ack);
+                });
             }
         };
     }
@@ -250,7 +323,20 @@ public class MediaNotificationService extends MediaSessionService {
         return player.getPlayWhenReady()&&player.getMediaItemCount()>0?START_STICKY:result;
     }
 
+    private final AtomicReference<JSONObject> handoffAck=new AtomicReference<>();
+    private void confirmHandoff(){
+        if(handoffAck.get()==null||!player.isPlaying()||player.getCurrentMediaItem()==null)return;
+        JSONObject ack=handoffAck.getAndSet(null);
+        if(ack==null)return;
+        if(!player.getCurrentMediaItem().mediaId.equals(requestedStartId)||System.currentTimeMillis()-requestedStartAt>10000)return;
+        sendStarted(ack);
+    }
+    private void sendStarted(JSONObject ack){
+        MainActivity activity=MainActivity.getInstance();
+        if(activity!=null)activity.confirmHandoff(ack);
+    }
     private void setQueue(JSONObject data) throws Exception {
+        handoffAck.set(null);
         crossfade.cancel();
         JSONArray tracks = data.getJSONArray("tracks");
         int selectedIndex=Math.max(0,Math.min(tracks.length()-1,data.optInt("index")));
@@ -284,7 +370,12 @@ public class MediaNotificationService extends MediaSessionService {
         for(int i=0;sameQueue&&i<items.size();i++){MediaItem before=player.getMediaItemAt(i),after=items.get(i);sameQueue=before.mediaId.equals(after.mediaId)&&trackGain(before)==trackGain(after)&&java.util.Objects.equals(before.mediaMetadata.albumTitle,after.mediaMetadata.albumTitle)&&java.util.Objects.equals(before.localConfiguration,after.localConfiguration)&&java.util.Objects.equals(before.mediaMetadata.title,after.mediaMetadata.title)&&java.util.Objects.equals(before.mediaMetadata.artist,after.mediaMetadata.artist)&&java.util.Objects.equals(before.mediaMetadata.extras==null?"collection":before.mediaMetadata.extras.getString("queueOrigin","collection"),after.mediaMetadata.extras.getString("queueOrigin","collection"))&&java.util.Objects.equals(before.mediaMetadata.extras==null?"":before.mediaMetadata.extras.getString("queueEntry",""),after.mediaMetadata.extras.getString("queueEntry",""));}
          if(sameQueue&&current!=null&&!items.get(index).clippingConfiguration.equals(current.clippingConfiguration))sameQueue=false;
          for(int i=0;sameQueue&&i<items.size();i++)sameQueue=items.get(i).clippingConfiguration.equals(player.getMediaItemAt(i).clippingConfiguration);
-         if(sameQueue){
+         if(data.optBoolean("reset")&&data.optBoolean("play")&&!player.getPlayWhenReady()){
+             handoffAck.set(data.optJSONObject("ack"));
+         }
+         if(takeStandby(data,items,index)){
+            // Already playing at the source position. No seek or decoder restart.
+         }else if(sameQueue){
             // A song selection in the existing queue reuses prepared media sources.
             if(data.optBoolean("reset")||index!=player.getCurrentMediaItemIndex()||data.has("position"))
                 player.seekTo(index,data.has("position")?Math.max(0,data.optLong("position")):0);
@@ -310,7 +401,7 @@ public class MediaNotificationService extends MediaSessionService {
             player.setPlayWhenReady(play);
         }
         player.setRepeatMode("one".equals(data.optString("repeat")) ? Player.REPEAT_MODE_ONE : "all".equals(data.optString("repeat")) ? Player.REPEAT_MODE_ALL : Player.REPEAT_MODE_OFF);
-        crossfade.setVolume(data.optDouble("volume", 0.8));
+        crossfade.setVolume(1); // Output volume belongs to STREAM_MUSIC.
         crossfade.configure(data.optInt("crossfade"));
         boolean suppliedValid=false;
         JSONArray suppliedOrder=data.optJSONArray("playbackOrder");
@@ -322,6 +413,9 @@ public class MediaNotificationService extends MediaSessionService {
         boolean shuffle=data.optBoolean("shuffle");
         if(!suppliedValid&&shuffle&&(!player.getShuffleModeEnabled()||(!sameQueue&&!preserve)))freshShuffle();
         player.setShuffleModeEnabled(shuffle);
+        if(data.optBoolean("play")&&data.optBoolean("reset")){
+            confirmHandoff();
+        }
         applyTrackVolume();refreshArtwork();
         savePlayback();
     }
@@ -397,8 +491,19 @@ public class MediaNotificationService extends MediaSessionService {
         return !reset&&!currentId.isEmpty()&&currentId.equals(nextId)?Math.max(0,position):0;
     }
 
+    private final java.util.LinkedList<String> listened=new java.util.LinkedList<>();
+    private void rememberPlaying(){
+        if(player==null||!player.isPlaying()||player.getCurrentMediaItem()==null)return;
+        String id=player.getCurrentMediaItem().mediaId;
+        if(id.equals(listened.peekFirst()))return;
+        listened.remove(id);listened.addFirst(id);
+        if(listened.size()>500)listened.removeLast();
+        playbackPrefs.edit().putString("smartShuffle",new JSONArray(listened).toString()).apply();
+    }
     private void freshShuffle(){
-        int[] order=PlaybackShuffle.create(player.getMediaItemCount(),player.getCurrentMediaItemIndex(),shuffleRandom);
+        String[] keys=new String[player.getMediaItemCount()];
+        for(int i=0;i<keys.length;i++)keys[i]=player.getMediaItemAt(i).mediaId;
+        int[] order=PlaybackShuffle.smart(keys,player.getCurrentMediaItemIndex(),shuffleRandom,listened);
         player.setShuffleOrder(new androidx.media3.exoplayer.source.ShuffleOrder.DefaultShuffleOrder(order,shuffleRandom.nextLong()));
     }
     private void setShuffle(boolean enabled){
@@ -414,7 +519,7 @@ public class MediaNotificationService extends MediaSessionService {
             case "pause": player.pause(); break;
             case "stop": player.stop(); player.clearMediaItems(); stopSelf(); break;
             case "seek": crossfade.cancel();player.seekTo(Math.max(0, (long)value)); break;
-            case "volume": crossfade.setVolume(value); break;
+            case "volume": break; // Legacy command. Restoring a queue must never change system volume.
             case "crossfade": crossfade.configure((int)value);savePlayback();break;
             case "trackVolume": trackVolumeProcessor.setGain(value); break;
             case "repeat": player.setRepeatMode((int)value); break;
@@ -463,7 +568,8 @@ public class MediaNotificationService extends MediaSessionService {
             data.put("repeat", player.getRepeatMode());
             data.put("shuffle",player.getShuffleModeEnabled());
             data.put("playing", player.isPlaying()); data.put("position", player.getCurrentPosition());
-            data.put("duration", Math.max(0, player.getDuration()));data.put("volume",crossfade.volume());
+            data.put("duration", Math.max(0, player.getDuration()));data.put("volume",MainActivity.mediaVolume((android.media.AudioManager)getSystemService(AUDIO_SERVICE)));
+            data.put("sampleTime",System.currentTimeMillis());
             if(startLatencyMs>=0)data.put("startLatencyMs",startLatencyMs);
             if (error != null) data.put("error", error);
         } catch (Exception ignored) {}
@@ -480,7 +586,7 @@ public class MediaNotificationService extends MediaSessionService {
         savePlayback();
         handler.removeCallbacksAndMessages(null);
         artworkWorker.shutdownNow();if(instance==this)instance=null;
-        crossfade.release();session.release(); player.release(); stateSnapshot = "{}";
+        clearStandby();crossfade.release();session.release(); player.release(); stateSnapshot = "{}";
         super.onDestroy();
     }
 }

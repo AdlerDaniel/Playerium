@@ -33,3 +33,19 @@ test('desktop controls fit the cover column at narrow and regular window widths'
   expect(boxes).toHaveLength(5);expect(boxes.every(button=>button.fits&&button.width>=36)).toBe(true);
  }
 });
+
+for(const mobile of [false,true])test('lyrics soften only the edges with more text ('+(mobile?'phone':'desktop')+')',async({page})=>{
+ await setup(page,mobile);
+ const viewport=page.locator('.lyrics-viewport');
+ const scroll=viewport.locator('.lyrics-scroll');
+ await page.evaluate(()=>{window.playerApp.ui.experience.lyricsPlayer.following=false;});
+ await scroll.evaluate(el=>el.scrollTop=0);
+ await expect.poll(()=>viewport.evaluate(el=>el.hasAttribute('data-fade-top'))).toBe(false);
+ await expect.poll(()=>viewport.evaluate(el=>el.hasAttribute('data-fade-bottom'))).toBe(true);
+ expect(await scroll.evaluate(el=>getComputedStyle(el).maskImage)).toContain('linear-gradient');
+ const filter=await viewport.evaluate(el=>getComputedStyle(el,'::after').backdropFilter);
+ expect(filter).toBe(mobile?'none':'blur(4px)');
+ await scroll.evaluate(el=>el.scrollTop=el.scrollHeight);
+ await expect.poll(()=>viewport.evaluate(el=>el.hasAttribute('data-fade-top'))).toBe(true);
+ await expect.poll(()=>viewport.evaluate(el=>el.hasAttribute('data-fade-bottom'))).toBe(false);
+});

@@ -102,9 +102,9 @@ export function bindMobileEvents() {
     }
 
     // Fullscreen queue
-    document.getElementById("btnMobileFsQueue")?.addEventListener("click", () => {
+    document.getElementById("btnMobileFsQueue")?.addEventListener("click", event => {
       fsPlayer?.classList.remove("active");
-      this.toggleRightPanel("queue");
+      this.openRightPanel("queue",event.currentTarget);
     });
 
     document.getElementById('btnMobileFsArtist').onclick=()=>{const t=this.player.currentTrack;if(!t)return;fsPlayer.classList.remove('active');this.navigateTo({type:'artist',id:t.artist,title:t.artist});};
@@ -132,8 +132,8 @@ export function updateMobileNavActive(tab) {
     if (tab === "search") document.getElementById("mobileNavSearch")?.classList.add("active");
 }
 
-export function showMobileTrackOptionsSheet(track, index, tracks, playlistContext = null) {
-    return showTrackMenu(this,track,{mobile:true,playlistContext});
+export function showMobileTrackOptionsSheet(track, index, tracks, playlistContext = null, options = {}) {
+    return showTrackMenu(this,track,{mobile:true,playlistContext,...options});
 }
 
 export function showMobileAddSheet() {

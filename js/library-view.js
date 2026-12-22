@@ -1,9 +1,11 @@
+import {saveSort} from './sort-preferences.js';
 import {icons} from './design-icons.js';
 import {mountCover,retainArtwork} from './artwork.js';
 import {addedArtwork,mountPlaylistArt} from './visual-art.js';
 import {showSurfaceMenu} from './surface-menu.js';
 import {collectionMenu} from './collection-menu.js';
 import {updateSortDirection} from './track-sort.js';
+import {formatTrackCount} from './track-count.js';
 export function renderLibrary(ui,container) {
   const root=document.createElement('div');root.className='mobile-library-view';
   root.innerHTML=`<header class="mobile-library-header"><div class="mobile-library-title-row"><h1 class="mobile-library-title">Моя медиатека</h1><div class="mobile-library-actions"><div class="sort-controls"><button type="button" class="library-sort" aria-label="Сортировка медиатеки">${icons.sort}</button><button type="button" class="sort-direction"></button></div><button type="button" class="mobile-lib-btn library-search-toggle" aria-label="Поиск в медиатеке">${icons.search}</button><button type="button" class="mobile-lib-btn library-layout" aria-label="Показать сеткой">${icons.grid}</button></div></div><div class="library-search-line" hidden><input type="search" aria-label="Найти в медиатеке" placeholder="Найти в медиатеке" autocomplete="off"><button aria-label="Закрыть поиск">×</button></div></header><div class="mobile-library-list"></div>`;
@@ -13,8 +15,9 @@ export function renderLibrary(ui,container) {
   const collectionDate=tracks=>tracks.reduce((latest,t)=>Math.max(latest,t.dateAdded||0),0);
   const allItems=()=>{
     const items=[];
-      items.push({artPlaylist:addedArtwork(ui.library),tracks:ui.library.getTracks(),name:'Добавленные',sub:`${ui.library.getTracks().length} треков`,className:'local-art',view:{type:'allTracks',title:'Добавленные'},date:collectionDate(ui.library.getTracks())});
-      for(const p of ui.library.getPlaylists().filter(p=>!p.isFolderPlaylist)){const tracks=ui.library.getPlaylistTracks(p.id);items.push({name:p.name,sub:`Плейлист • ${tracks.length} треков`,pictureUrl:tracks.find(t=>t.pictureUrl)?.pictureUrl,playlist:p,tracks,view:{type:'playlist',id:p.id,title:p.name},date:p.createdAt});}
+      const tracks=ui.library.getTracks();
+      items.push({artPlaylist:addedArtwork(ui.library),tracks,name:'Добавленные',sub:formatTrackCount(tracks.length),className:'local-art',view:{type:'allTracks',title:'Добавленные'},date:collectionDate(tracks)});
+      for(const p of ui.library.getPlaylists().filter(p=>!p.isFolderPlaylist)){const playlistTracks=ui.library.getPlaylistTracks(p.id);items.push({name:p.name,sub:`Плейлист • ${formatTrackCount(playlistTracks.length)}`,pictureUrl:playlistTracks.find(t=>t.pictureUrl)?.pictureUrl,playlist:p,tracks:playlistTracks,view:{type:'playlist',id:p.id,title:p.name},date:p.createdAt});}
     return items;
   };
   const render=()=>{
@@ -37,7 +40,7 @@ export function renderLibrary(ui,container) {
   root.querySelector('.library-search-toggle').onclick=()=>{root.querySelector('.library-search-line').hidden=false;input.focus();};
   input.oninput=()=>{ui.collectionQuery=input.value;render();};root.querySelector('.library-search-line button').onclick=()=>{input.value='';ui.collectionQuery='';root.querySelector('.library-search-line').hidden=true;render();};
   root.querySelector('.library-layout').onclick=()=>{layout=layout==='grid'?'list':'grid';ui.libraryLayout=layout;localStorage.setItem('playerium_library_layout',layout);render();};
-  root.querySelector('.library-sort').onclick=e=>showSurfaceMenu(ui,{title:'Сортировка медиатеки',anchor:e.currentTarget,items:Object.entries(labels).map(([value,label])=>({label,icon:icons.sort,selected:sort===value,action:()=>{if(sort!==value){sort=value;ascending=value!=='recent';ui.librarySort=value;ui.librarySortAsc=ascending;}render();}}))});
-  root.querySelector('.sort-direction').onclick=()=>{ascending=!ascending;ui.librarySortAsc=ascending;render();};
+  root.querySelector('.library-sort').onclick=e=>showSurfaceMenu(ui,{title:'Сортировка медиатеки',anchor:e.currentTarget,items:Object.entries(labels).map(([value,label])=>({label,icon:icons.sort,selected:sort===value,action:()=>{if(sort!==value){sort=value;ascending=value!=='recent';ui.librarySort=value;ui.librarySortAsc=ascending;saveSort(ui);}render();}}))});
+  root.querySelector('.sort-direction').onclick=()=>{ascending=!ascending;ui.librarySortAsc=ascending;saveSort(ui);render();};
   container.append(root);render();
 }

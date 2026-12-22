@@ -10,8 +10,18 @@ export function albumPrompt(playlist,tracks){
 }
 export function installAlbumArtGenerator(ui){
  let busy=false,timer,priority=null,stopped=false;const library=ui.library;
- const refresh=()=>{ui.refreshCurrentView();ui.renderSidebar();};
- const mark=(playlist,value,note='')=>{if(playlist.generating!==value||playlist.generationNote!==note){playlist.generating=value;playlist.generationNote=note;refresh();}};
+ const refresh=()=>{ui.refreshCurrentView({background:true});ui.renderSidebar();};
+ const mark=(playlist,value,note='')=>{
+  if(playlist.generating===value&&playlist.generationNote===note)return;
+  playlist.generating=value;playlist.generationNote=note;
+  // Queue position changes should update the badge without replacing a list.
+  for(const host of document.querySelectorAll('[data-art-collection]')){
+   if(!playlist.id||host.dataset.artCollection!==playlist.id)continue;
+   host.classList.toggle('art-generating',!!value);
+   host.setAttribute('aria-busy',String(!!value));
+   host.dataset.generationNote=note||'Обложка генерируется…';
+  }
+ };
  const request=async(path,options={})=>{const r=await fetch(API+path,{...options,headers,signal:AbortSignal.timeout(45000)});if(!r.ok){const error=Error('Cover service '+r.status);error.status=r.status;const seconds=Number(r.headers.get('retry-after'));if(seconds>0)error.retryAfter=Math.min(seconds*1000,600000);throw error;}return r.json();};
  async function step(){
   if(busy||!library.db||navigator.onLine===false)return;busy=true;

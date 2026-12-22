@@ -1,4 +1,5 @@
 import {renderLibrary} from './library-view.js';
+import {bindArtworkSpotlight} from './artwork-spotlight.js';
 import {renderArtistProfile} from './artist-profile.js';
 import {mountCover,retainArtwork} from './artwork.js';
 import {collectionMenu,editPlaylist} from './collection-menu.js';
@@ -10,6 +11,7 @@ import { viewFingerprint } from './view-stability.js';
 import {addedArtwork,bindPlaylistCover,mountPlaylistArt,mountArtistPortrait} from './visual-art.js';
 import {changeTrackSort,updateSortDirection} from './track-sort.js';
 import {trackRange} from './track-edits.js';
+import {formatTrackCount} from './track-count.js';
 export function renderSidebar() {
  const list=document.getElementById('sidebarList');
  if(this.isMobile){retainArtwork(list);list.replaceChildren();this.sidebarSignature=null;return;}
@@ -18,7 +20,7 @@ export function renderSidebar() {
  const scroll=list.scrollLeft;retainArtwork(list);list.replaceChildren();
  const items=[{art:addedArtwork(this.library),tracks:this.library.getTracks(),name:'Добавленные',view:{type:'allTracks',title:'Добавленные'}},...this.library.getPlaylists().filter(p=>!p.isFolderPlaylist).sort((a,b)=>(a.createdAt||0)-(b.createdAt||0)||a.id.localeCompare(b.id)).map(p=>({art:p,tracks:this.library.getPlaylistTracks(p.id),name:p.name,view:{type:'playlist',id:p.id,title:p.name}}))];
  for(const item of items){const button=document.createElement('button');button.className='sidebar-item library-album';button.dataset.playlistId=item.art.id;button.setAttribute('aria-label',item.name);button.title=item.name;button.setAttribute('aria-current',String(this.currentView.type===item.view.type&&this.currentView.id===item.view.id));
-  const cover=document.createElement('span');cover.className='item-thumb';cover.setAttribute('aria-hidden','true');mountPlaylistArt(cover,item.art,item.tracks);const placeholder=cover.querySelector('.playlist-letter-art');if(placeholder)placeholder.innerHTML=icons.music;button.append(cover);button.onclick=()=>this.navigateTo(item.view);
+  const cover=document.createElement('span');cover.className='item-thumb';cover.setAttribute('aria-hidden','true');mountPlaylistArt(cover,item.art,item.tracks);const placeholder=cover.querySelector('.playlist-letter-art');if(placeholder)placeholder.innerHTML=icons.music;button.append(cover);bindArtworkSpotlight(button);button.onclick=()=>this.navigateTo(item.view);
   button.oncontextmenu=e=>{e.preventDefault();collectionMenu(this,{playlist:item.view.type==='playlist'?item.art:null,tracks:item.tracks,anchor:button});};list.append(button);
  }list.scrollLeft=scroll;
 }
@@ -44,7 +46,7 @@ export function renderAllTracksView(container) {
         <span class="view-type-badge">ЛОКАЛЬНАЯ МЕДИАТЕКА</span>
         <h1 class="view-title">${this.searchQuery ? `Поиск: "${this.escapeHTML(this.searchQuery)}"` : "Добавленные"}</h1>
         <div class="view-metadata">
-          <span>${tracks.length} треков</span>
+          <span>${formatTrackCount(tracks.length)}</span>
           <span class="dot">•</span>
           <span>${this.formatDurationHours(totalDur)}</span>
         </div>
@@ -92,7 +94,7 @@ export function renderPlaylistView(container, playlistId) {
         <div class="view-metadata">
           <strong>Вы</strong>
           <span class="dot">•</span>
-          <span>${tracks.length} треков</span>
+          <span>${formatTrackCount(tracks.length)}</span>
           <span class="dot">•</span>
           <span>${this.formatDurationHours(totalDur)}</span>
         </div>
@@ -110,7 +112,7 @@ function renderMobileAlbum(ui,container,tracks,playlist=null){
  const heading=document.createElement('header');
  heading.className='view-header mobile-album-header';
  const name=playlist?.name||'Добавленные',duration=tracks.reduce((sum,t)=>sum+trackRange(t).duration,0);
- heading.innerHTML=`<div class="mobile-album-heading"><button type="button" class="mobile-album-back" aria-label="Назад">${icons.arrowRight}</button><h1 class="view-title">${ui.escapeHTML(name)}</h1><button type="button" class="collection-more" aria-label="Действия с коллекцией">${icons.more}</button></div><div class="view-header-cover"></div><div class="mobile-album-controls"><div class="mobile-album-stats"><span>${new Intl.NumberFormat('ru').format(tracks.length)} треков</span><span>${ui.formatDurationHours(duration)}</span></div><div class="mobile-album-playback"><button type="button" class="collection-shuffle" aria-label="Перемешать">${icons.shuffle}</button><button type="button" id="btnHeroPlay" class="mobile-album-play" aria-label="Воспроизвести">${icons.play}</button></div></div>`;
+ heading.innerHTML=`<div class="mobile-album-heading"><button type="button" class="mobile-album-back" aria-label="Назад">${icons.arrowRight}</button><h1 class="view-title">${ui.escapeHTML(name)}</h1><button type="button" class="collection-more" aria-label="Действия с коллекцией">${icons.more}</button></div><div class="view-header-cover"></div><div class="mobile-album-controls"><div class="mobile-album-stats"><span>${formatTrackCount(tracks.length)}</span><span>${ui.formatDurationHours(duration)}</span></div><div class="mobile-album-playback"><button type="button" class="collection-shuffle" aria-label="Перемешать">${icons.shuffle}</button><button type="button" id="btnHeroPlay" class="mobile-album-play" aria-label="Воспроизвести">${icons.play}</button></div></div>`;
  heading.querySelector('.mobile-album-back').onclick=()=>{
   if(ui.historyIndex>0)ui.navigateBack();else ui.navigateTo({type:'home',title:'Главная'});
  };

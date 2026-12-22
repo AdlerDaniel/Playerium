@@ -1,3 +1,4 @@
+import {renderWifi} from './wifi-settings.js';
 import {renderProfileSettings} from './profile-avatar.js';
 import {renderThemePicker} from './theme-picker.js';
 import {organizeSettings} from './settings-layout.js';
@@ -115,6 +116,7 @@ export function renderSettingsView(container) {
     container.replaceChildren(settingsDiv);
     renderThemePicker(settingsDiv.querySelector('.theme-settings-picker'));
     renderProfileSettings(this,settingsDiv);
+    renderWifi(settingsDiv);
     organizeSettings(settingsDiv,{mobile:this.isMobile});
     const crossfade=settingsDiv.querySelector('#crossfadeSeconds');
     const crossfadeOutput=settingsDiv.querySelector('output[for="crossfadeSeconds"]');

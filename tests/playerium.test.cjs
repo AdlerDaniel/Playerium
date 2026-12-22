@@ -402,3 +402,14 @@ test('desktop shuffle distributes the remaining entries evenly while preserving 
  const current={id:'duplicate',queueEntry:'second'},other={id:'duplicate',queueEntry:'first'},list=[other,current,{id:'third'}];
  const shuffled=p.createShuffledQueue(list,current,random);assert.equal(shuffled[0],current);assert.equal(shuffled.filter(t=>t===current).length,1);assert.ok(shuffled.includes(other));assert.deepEqual(list,[other,current,list[2]]);
 });
+test('smart shuffle places unheard recordings ahead of recent ones and delays duplicate occurrences',async()=>{
+ const {AudioPlayer}=await modules(),p=new AudioPlayer({});
+ const list=['a','b','c','d','b','e'].map((id,i)=>({id,queueEntry:'q'+i}));
+ p.rememberPlay('a');p.rememberPlay('d');
+ for(let i=0;i<100;i++){
+  const shuffled=p.createShuffledQueue(list,list[0]);
+  assert.equal(shuffled[0],list[0]);assert.equal(new Set(shuffled).size,6);
+  assert.deepEqual(new Set(shuffled.slice(1,4).map(t=>t.id)),new Set(['b','c','e']));
+  assert.equal(shuffled[4].id,'d');assert.equal(shuffled[5].id,'b');
+ }
+});

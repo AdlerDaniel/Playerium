@@ -18,6 +18,8 @@ import android.os.Looper;
 import android.provider.Settings;
 import android.util.Base64;
 import android.media.MediaMetadataRetriever;
+import android.media.AudioManager;
+import android.view.KeyEvent;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.content.UriPermission;
@@ -48,6 +50,7 @@ import java.util.List;
 public class MainActivity extends AppCompatActivity {
     private static volatile MainActivity instance;
     private WebView webView;
+    private WifiLink wifi;
     private ValueCallback<Uri[]> uploadMessage;
     private boolean uploadImages;
     private final static int FILECHOOSER_RESULTCODE = 1001;
@@ -59,6 +62,34 @@ public class MainActivity extends AppCompatActivity {
 
     private AppUpdater updater;
     private boolean foreground;
+    private volatile boolean computerVolumeKeys;
+    private int capturedVolumeKey;
+
+    @Override public boolean dispatchKeyEvent(KeyEvent e) {
+        int key=e.getKeyCode();
+        if(key==KeyEvent.KEYCODE_VOLUME_UP||key==KeyEvent.KEYCODE_VOLUME_DOWN){
+            if(e.getAction()==KeyEvent.ACTION_UP && capturedVolumeKey==key){
+                capturedVolumeKey=0;
+                return true;
+            }
+            if(foreground && computerVolumeKeys && webView!=null && e.getAction()==KeyEvent.ACTION_DOWN){
+                capturedVolumeKey=key;
+                int step=key==KeyEvent.KEYCODE_VOLUME_UP?1:-1;
+                webView.evaluateJavascript("window.playeriumComputerVolume && window.playeriumComputerVolume("+step+")",null);
+                return true;
+            }
+        }
+        return super.dispatchKeyEvent(e);
+    }
+
+    private AudioManager mediaAudio(){
+        return (AudioManager)getApplicationContext().getSystemService(Context.AUDIO_SERVICE);
+    }
+    static double mediaVolume(AudioManager manager){
+        int stream=AudioManager.STREAM_MUSIC;
+        int min=Build.VERSION.SDK_INT>=28?manager.getStreamMinVolume(stream):0;
+        return (double)(manager.getStreamVolume(stream)-min)/Math.max(1,manager.getStreamMaxVolume(stream)-min);
+    }
 
     public static MainActivity getInstance() {
         return instance;
@@ -72,6 +103,12 @@ public class MainActivity extends AppCompatActivity {
 
         updater = new AppUpdater(this);
         webView = new WebView(this);
+        // The stock Android 10 WebView 74 rasterizer can drop whole tiles
+        // during scrolling and keyboard resizes. Keep accelerated rendering on newer engines.
+        android.content.pm.PackageInfo provider = androidx.webkit.WebViewCompat.getCurrentWebViewPackage(this);
+        if (provider != null && provider.versionName != null && provider.versionName.startsWith("74.")) {
+            webView.setLayerType(android.view.View.LAYER_TYPE_SOFTWARE, null);
+        }
         setContentView(webView);
 
         WebSettings settings = webView.getSettings();
@@ -85,6 +122,8 @@ public class MainActivity extends AppCompatActivity {
         settings.setMediaPlaybackRequiresUserGesture(false);
 
         // Add JavaScript Interface for Android Media Session, Folder Picker, and Updater
+        wifi = new WifiLink(this,webView);
+        webView.addJavascriptInterface(wifi,"PlayeriumWifi");
         webView.addJavascriptInterface(new AndroidBridge(), "AndroidBridge");
 
         final WebViewAssetLoader loader = new WebViewAssetLoader.Builder()
@@ -147,6 +186,7 @@ public class MainActivity extends AppCompatActivity {
     @Override protected void onResume() {
         super.onResume();
         foreground = true;
+        setVolumeControlStream(AudioManager.STREAM_MUSIC);
         MediaNotificationService.resumeIfSaved(this);
         if (updater != null) updater.onResume();
         if(webView!=null)webView.evaluateJavascript("window.onNativePlayerState && window.onNativePlayerState("+MediaNotificationService.currentState()+");",null);
@@ -174,6 +214,9 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
+    void confirmHandoff(JSONObject ack){
+        if(wifi!=null)wifi.confirmHandoff(ack);
+    }
     public void sendPlayerState(final JSONObject state) {
         runOnUiThread(() -> {
             if (webView != null) webView.evaluateJavascript("window.onNativePlayerState && window.onNativePlayerState(" + state + ");", null);
@@ -225,6 +268,19 @@ public class MainActivity extends AppCompatActivity {
             getSharedPreferences("playerium", MODE_PRIVATE).edit().putBoolean("secure_origin_migrated", true).remove("legacy_library").apply();
         }
 
+        @JavascriptInterface public double getMediaVolume(){return mediaVolume(mediaAudio());}
+        @JavascriptInterface public double setMediaVolume(double fraction){
+            AudioManager manager=mediaAudio();
+            int stream=AudioManager.STREAM_MUSIC;
+            int min=Build.VERSION.SDK_INT>=28?manager.getStreamMinVolume(stream):0;
+            int max=manager.getStreamMaxVolume(stream);
+            if(!Double.isNaN(fraction)&&!manager.isVolumeFixed()){
+                int value=min+(int)Math.round(Math.max(0,Math.min(1,fraction))*(max-min));
+                try{manager.setStreamVolume(stream,value,0);}catch(SecurityException ignored){}
+            }
+            return mediaVolume(manager);
+        }
+        @JavascriptInterface public void routeVolumeKeys(boolean computer){computerVolumeKeys=computer;}
         @JavascriptInterface public void setPlaybackQueue(final String queue) {
             MediaNotificationService.submitQueue(MainActivity.this, queue);
         }
@@ -452,6 +508,7 @@ public class MainActivity extends AppCompatActivity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, @Nullable Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if(requestCode==WifiLink.QR){wifi.result(data);return;}
         if (requestCode == VOICE_SEARCH_RESULTCODE) {
             java.util.ArrayList<String> matches = resultCode == RESULT_OK && data != null ? data.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS) : null;
             sendVoiceSearchResult(matches == null || matches.isEmpty() ? "" : matches.get(0), "");
@@ -518,6 +575,8 @@ public class MainActivity extends AppCompatActivity {
         // A replacement Activity may already own the bridge when this one closes.
         if (instance == this) instance = null;
         if (webView != null) {
+            webView.removeJavascriptInterface("PlayeriumWifi");
+            wifi.close();
             webView.removeJavascriptInterface("AndroidBridge");
             android.view.ViewParent parent = webView.getParent();
             if (parent instanceof android.view.ViewGroup) ((android.view.ViewGroup) parent).removeView(webView);

@@ -32,9 +32,12 @@ export function bindCollectionPlay(ui, button, tracks, context) {
 
 function updateCollectionButton(player, button) {
   const playing = player.isPlaying && !!player.currentTrack && button.dataset.playbackContext === contextKey(player.playbackContext);
-  if (button.dataset.playing !== String(playing)) button.innerHTML = playing ? icons.pause : icons.play;
+  if (button.dataset.playing !== String(playing)) {
+    const icon=button.querySelector?.('[data-play-icon]') || button;
+    icon.innerHTML=playing ? icons.pause : icons.play;
+  }
   button.title = playing ? 'Пауза' : 'Воспроизвести';
-  button.setAttribute('aria-label', button.title);
+  button.setAttribute('aria-label', [button.title,button.querySelector?.('b')?.textContent].filter(Boolean).join(' '));
   button.dataset.playing = String(playing);
 }
 

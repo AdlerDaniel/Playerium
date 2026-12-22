@@ -19,6 +19,7 @@ export class AudioPlayer {
     this.onError = null;
     this.onLoadingChange = null;
     this.failedTracks = new Set();
+    this.recentPlays=[];
     window.onNativePlayerState = state => this.applyNativeState(state);
 
     // Web Audio API context & nodes
@@ -81,8 +82,15 @@ export class AudioPlayer {
 
   setupAudioEvents() {
     const audio=this.audio;
+    audio.addEventListener("playing",()=>{
+      if(audio===this.audio&&this.currentTrack){
+        this.rememberPlay(this.currentTrack.id);
+        if(window.playeriumRust)window.dispatchEvent(new Event('playerium-audio-start'));
+      }
+    });
     audio.addEventListener("play", () => {
       if(audio!==this.audio)return;
+      clearTimeout(this.previewTimer);
       this.isPlaying = true;
       this.crossfade.watch();
       if (this.onPlayStateChange) this.onPlayStateChange(true);
@@ -93,6 +101,7 @@ export class AudioPlayer {
     audio.addEventListener("pause", () => {
       if(audio!==this.audio||audio.ended&&this.crossfade.finish())return;
       this.isPlaying = false;
+      this.expirePreviewLater();
       this.crossfade.watch();
       if (this.onPlayStateChange) this.onPlayStateChange(false);
       if ("mediaSession" in navigator) navigator.mediaSession.playbackState = "paused";
@@ -108,6 +117,7 @@ export class AudioPlayer {
     audio.addEventListener("ended", () => {
       if(audio!==this.audio||this.crossfade.finish())return;
       this.notifyAndroidPlayback(false);
+      this.expirePreviewLater();
       this.handleTrackEnded();
     });
 
@@ -182,39 +192,44 @@ export class AudioPlayer {
 
   // --- Playback Control ---
 
-  async playTrack(track, queueIndex = 0, newQueue = null, context = null) {
+  async playTrack(track, queueIndex = 0, newQueue = null, context = null, transfer = null) {
     if (!track) return;
     this.crossfade.cancel();
     const request = ++this.playRequest;
     this.nativePlayRequestedAt=Date.now();
     this.pendingTrack=track;this.onLoadingChange?.(track);
     try {
+    let preview;
     if(track.catalog) {
       try {
-        const pendingId=track.id;track=await this.library.ensureTrack(track);
+        const pendingId=track.id;
+        const result=await this.library.previewTrack(track);
+        track=result.track;preview=result.blob;
         if(request!==this.playRequest)return;
-        if(newQueue){newQueue=newQueue.map(t=>t.id===pendingId?track:t);queueIndex=newQueue.findIndex(t=>t.id===track.id);}
+        if(newQueue){newQueue=newQueue.map(t=>t.id===pendingId?track:t);if(newQueue[queueIndex]!==track)queueIndex=newQueue.findIndex(t=>t.id===track.id);}
         this.queue=this.queue.map(t=>t.id===pendingId?track:t);
         this.originalQueue=this.originalQueue.map(t=>t.id===pendingId?track:t);
       }catch(error){if(request===this.playRequest)this.onError?.(error.message);return;}
     }
-    if(track.nativeUri && newQueue && window.AndroidBridge?.setPlaybackQueue){newQueue=newQueue.filter(t=>t.nativeUri);queueIndex=newQueue.findIndex(t=>t.id===track.id);}
+    if(track.nativeUri && newQueue && window.AndroidBridge?.setPlaybackQueue){newQueue=newQueue.filter(t=>t.nativeUri);if(newQueue[queueIndex]!==track)queueIndex=newQueue.findIndex(t=>t.id===track.id);}
+    clearTimeout(this.previewTimer);this.expiredPreview=null;this.previewURL=null;
     this.audio.pause();
     this.audio.removeAttribute("src");
     this.audio.load();
     if (this.sourceUrl?.startsWith("blob:")) URL.revokeObjectURL(this.sourceUrl);
     this.sourceUrl = null;
 
-    // Ensure AudioContext is resumed on user gesture
-    this.initWebAudio();
-    if (this.audioCtx && this.audioCtx.state === "suspended") {
+    // Android hands the queue to ExoPlayer. WebAudio can block on user activation.
+    const nativeTarget=track.nativeUri&&window.AndroidBridge?.setPlaybackQueue&&(newQueue||this.queue).every(t=>t.nativeUri);
+    if(!nativeTarget)this.initWebAudio();
+    if (!nativeTarget && this.audioCtx && this.audioCtx.state === "suspended") {
       await this.audioCtx.resume();
       if (request !== this.playRequest) return;
     }
 
     if (newQueue) {
       this.originalQueue = [...newQueue];
-      if (this.isShuffle && !(track.nativeUri && window.AndroidBridge?.setPlaybackQueue)) {
+      if (!transfer && this.isShuffle && !(track.nativeUri && window.AndroidBridge?.setPlaybackQueue)) {
         this.queue = this.createShuffledQueue(newQueue, track);
         this.queueIndex = 0;
       } else {
@@ -236,20 +251,43 @@ export class AudioPlayer {
     this.nativePlayback = !!(track.nativeUri && window.AndroidBridge?.setPlaybackQueue && this.queue.every(t => t.nativeUri));
     if(!this.nativePlayback)this.applyTrackVolume();
     if (this.nativePlayback) {
-      this.syncNativeQueue(true, true);
+      this.nativeConfirmedId=null;
+      if(transfer&&this.isShuffle){this.nativePlaybackOrder=this.queue.map((_,i)=>i);this.nativeOrderKey=this.queueOrderKey();}
+      this.syncNativeQueue(true,true,transfer?.position??null,transfer?.ack);
       this.onTrackChange?.(track);
       this.onQueueChange?.(this.queue, this.queueIndex);
       return;
     }
     window.AndroidBridge?.playbackCommand?.("stop", 0);
     try {
-      const url=await this.resolveAudioURL(track);
+      const warm=transfer?.warm;
+      const url=preview?URL.createObjectURL(preview):warm?.src||await this.resolveAudioURL(track);
       if (request !== this.playRequest) { if (url?.startsWith("blob:")) URL.revokeObjectURL(url); return; }
       this.sourceUrl = url;
-      this.audio.src = url;
+      this.previewURL=preview?url:null;
+      this.expiredPreview=null;
+      if(warm?.src){
+        this.sourceNode?.disconnect();
+        this.audio=warm;this.setupAudioEvents();
+        if(this.audioCtx&&this.gainNode){
+          this.sourceNode=this.audioCtx.createMediaElementSource(warm);this.sourceNode.connect(this.gainNode);
+        }
+        this.applyTrackVolume();
+      }else this.audio.src = url;
       const {start}=trackRange(track);
-      if(start)this.audio.currentTime=start;
+      const target=start+(transfer?.position||0);
+      const running=warm&&!warm.paused&&!warm.seeking&&warm.readyState>=3&&Math.abs(warm.currentTime-target)<.15;
+      if(!running&&(start||transfer))this.audio.currentTime=target;
+      if(warm)warm.muted=false;
       await this.audio.play();
+      if(transfer&&request===this.playRequest&&!this.audio.paused){
+        if(!this.isPlaying){
+          this.isPlaying=true;this.crossfade.watch();this.onPlayStateChange?.(true);
+          this.rememberPlay(track.id);
+          if(window.playeriumRust)window.dispatchEvent(new Event('playerium-audio-start'));
+        }
+        if(!this.audio.seeking&&this.audio.readyState>=3)transfer.ready?.();
+      }
       if (request !== this.playRequest) return;
       this.failedTracks.clear();
       this.updateMediaSessionMetadata(track);
@@ -258,6 +296,7 @@ export class AudioPlayer {
     } catch (error) {
       if (request !== this.playRequest) return;
       this.audio.pause();
+      this.expirePreviewLater();
       this.isPlaying = false;
       this.onPlayStateChange?.(false);
       this.onError?.(error.message || "Не удалось воспроизвести трек");
@@ -265,15 +304,15 @@ export class AudioPlayer {
     }finally{if(request===this.playRequest){this.pendingTrack=null;this.onLoadingChange?.(null);}}
   }
 
-  syncNativeQueue(play = this.isPlaying, reset = false, position = null) {
+  syncNativeQueue(play = this.isPlaying, reset = false, position = null, ack = null) {
     if (!this.nativePlayback) return;
     this.nativeMediaIds=this.queue.map(t=>t.id);
     const tracks=this.queue.map(t=>({id:t.id,uri:t.nativeUri,title:t.title,artist:t.artist,album:t.album,trackVolume:trackVolume(t),queueOrigin:t.queueOrigin,queueEntry:t.queueEntry,...(t.userEdits?.trim?{trimStart:Math.round(t.userEdits.trim.start*1000),trimEnd:Math.round(t.userEdits.trim.end*1000)}:{})})),signature=JSON.stringify([tracks,this.crossfadeSeconds]);
     const requestedAt=play&&reset?this.nativePlayRequestedAt||Date.now():0;
-    if(reset&&play&&signature===this.nativeQueueSignature&&window.AndroidBridge.selectPlaybackTrack?.(tracks[this.queueIndex]?.id,this.queueIndex,true,Number.isFinite(position)?Math.round(position*1000):0,requestedAt)){
+    if(!ack&&reset&&play&&signature===this.nativeQueueSignature&&window.AndroidBridge.selectPlaybackTrack?.(tracks[this.queueIndex]?.id,this.queueIndex,true,Number.isFinite(position)?Math.round(position*1000):0,requestedAt)){
       this.publishNativeArtwork();return;
     }
-    window.AndroidBridge.setPlaybackQueue(JSON.stringify({ tracks, index: this.queueIndex, play, reset,requestedAt,
+    window.AndroidBridge.setPlaybackQueue(JSON.stringify({ tracks, index: this.queueIndex, play, reset,requestedAt,ack,
       repeat: this.repeatMode, shuffle:this.isShuffle, volume: this.volume, crossfade:this.crossfadeSeconds,
       ...(this.isShuffle&&this.playbackOrder().length===this.queue.length?{playbackOrder:this.playbackOrder()}:{}),
       ...(Number.isFinite(position) ? {position:Math.max(0,Math.round(position * 1000))} : {}) }));
@@ -348,7 +387,7 @@ export class AudioPlayer {
       if (this.queue.length) { this.originalQueue = [...this.queue]; this.nativePlayback = true; }
     }
     if (!this.nativePlayback) return;
-    if(Number.isFinite(state.volume)&&state.volume>=0&&state.volume<=1&&this.volume!==state.volume){this.volume=state.volume;this.onVolumeChange?.(this.volume);this.savePreferences();}
+    if(Number.isFinite(state.volume)&&state.volume>=0&&state.volume<=1&&this.volume!==state.volume){this.volume=state.volume;this.isMuted=this.volume===0;this.onVolumeChange?.(this.volume,this.isMuted);if(!window.AndroidBridge?.getMediaVolume)this.savePreferences();}
     // Replace provisional native metadata once the library has finished loading.
     this.queue = this.queue.map(track => {const base=this.library.getTrackById?.(track.id)
        || [...(this.library.tracks?.values() || [])].find(saved => saved.nativeUri === track.nativeUri)
@@ -379,6 +418,8 @@ export class AudioPlayer {
       this.isPlaying = state.playing;
       this.onPlayStateChange?.(state.playing);
     }
+    this.nativeConfirmedId=state.playing?this.currentTrack?.id:null;
+    this.nativeSampleAt=performance.now()-Math.min(500,Math.max(0,Date.now()-(state.sampleTime||Date.now())));
     this.nativeTime = state.position / 1000;
     this.nativeDuration = state.duration / 1000;
     this.onTimeUpdate?.(this.nativeTime, this.nativeDuration);
@@ -416,7 +457,23 @@ export class AudioPlayer {
     }
   }
 
+  expirePreviewLater(){
+    clearTimeout(this.previewTimer);
+    const url=this.previewURL;
+    if(!url||url!==this.sourceUrl)return;
+    this.previewTimer=setTimeout(()=>{
+      if(this.sourceUrl!==url||!this.audio.paused)return;
+      this.expiredPreview={id:this.currentTrack?.id,position:this.audio.ended?0:this.audio.currentTime};
+      this.audio.removeAttribute('src');this.audio.load();
+      URL.revokeObjectURL(url);
+      this.previewURL=this.sourceUrl=null;
+    },5*60*1000);
+  }
+
   play() {
+    if(!this.sourceUrl&&this.currentTrack&&this.expiredPreview?.id===this.currentTrack.id){
+      return this.playTrack(this.currentTrack,this.queueIndex,null,null,{position:this.expiredPreview.position});
+    }
     if (this.nativePlayback) { window.AndroidBridge.playbackCommand("play", 0); return; }
     if (!this.currentTrack || !this.sourceUrl) return;
     if(this.currentTrack.userEdits?.trim&&this.audio.currentTime>=this.webRange().end)this.seekToTime(0);
@@ -526,14 +583,15 @@ export class AudioPlayer {
   setVolume(val) {
     const v = Math.max(0, Math.min(1, parseFloat(val)));
     this.volume = Number.isFinite(v) ? v : 0.8;
-    if (this.nativePlayback) window.AndroidBridge.playbackCommand("volume", this.volume);
+    if(window.AndroidBridge?.setMediaVolume)this.volume=window.AndroidBridge.setMediaVolume(this.volume);
+    else if(this.nativePlayback)window.AndroidBridge.playbackCommand("volume",this.volume);
     this.isMuted = this.volume === 0;
     if (this.volume > 0) this.previousVolume = this.volume;
 
     this.applyTrackVolume();
 
     if (this.onVolumeChange) this.onVolumeChange(this.volume, this.isMuted);
-    this.savePreferences();
+    if(!window.AndroidBridge?.getMediaVolume)this.savePreferences();
   }
 
   setCrossfade(seconds){
@@ -580,6 +638,11 @@ export class AudioPlayer {
     if (this.onQueueChange) this.onQueueChange(this.queue, this.queueIndex);
   }
 
+  rememberPlay(id){
+    if(!id||this.recentPlays[0]===id)return;
+    this.recentPlays=[id,...this.recentPlays.filter(v=>v!==id)].slice(0,500);
+  }
+
   createShuffledQueue(list, current, random = Math.random) {
     const result = [...list];
     // Preserve the exact queue entry when the same recording occurs twice.
@@ -591,6 +654,16 @@ export class AudioPlayer {
       const j = Math.floor(random() * (i + 1));
       [result[i], result[j]] = [result[j], result[i]];
     }
+    // Stable sort preserves random order inside each recency group.
+    const recent=new Map(this.recentPlays.map((id,i)=>[id,i]));
+    const seen=new Set(pinned?[pinned.id]:[]);
+    const ranked=result.map(track=>{
+      const duplicate=seen.has(track.id);seen.add(track.id);
+      const age=recent.get(track.id);
+      return {track,rank:duplicate?1000:age===undefined?0:age<3?recent.size-age:Math.ceil((recent.size-age)/5)};
+    });
+    ranked.sort((a,b)=>a.rank-b.rank);
+    result.splice(0,result.length,...ranked.map(entry=>entry.track));
     if(pinned)result.unshift(pinned);
     return result;
   }

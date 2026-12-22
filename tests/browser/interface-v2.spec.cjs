@@ -18,7 +18,9 @@ for(const mobile of [false,true])test(`multi-playlist picker retains membership 
 test('Ctrl and Shift select without playback, playlist removal can be undone alongside another addition',async({page})=>{
  await setup(page);await page.evaluate(()=>{window.played=[];window.playerApp.player.playTrack=(track)=>window.played.push(track.id);});
  await page.locator('.track-row[data-track-id="v2-0"] .track-name').click({modifiers:['Control']});await page.locator('.track-row[data-track-id="v2-2"] .track-name').click({modifiers:['Shift']});await expect(page.locator('.track-selected')).toHaveCount(3);expect(await page.evaluate(()=>window.played)).toEqual([]);
- await page.locator('.selection-remove').click();await expect(page.locator('.track-row')).toHaveCount(0);
+ await page.locator('.track-row[data-track-id="v2-0"] .track-name').click({button:'right'});
+ await page.getByRole('menuitem',{name:'Удалить из этого плейлиста',exact:true}).click();
+ await expect(page.locator('.track-row')).toHaveCount(0);
  await page.evaluate(async()=>{const a=window.playerApp;await a.library.addTrackToPlaylist(window.v2Playlist,'v2-5');});await page.locator('.action-toast button').click();
  await expect(page.locator('.track-row')).toHaveCount(4);expect(await page.evaluate(()=>window.playerApp.library.getPlaylistById(window.v2Playlist).trackIds)).toEqual(['v2-5','v2-0','v2-1','v2-2']);
 });
@@ -71,5 +73,5 @@ test('inline download feedback follows pending work and offers retry after failu
 
 test('direct checkboxes and labels stay in sync with selected rows without starting playback',async({page})=>{
  await setup(page);await page.locator('.selection-entry').click();const row=page.locator('.track-row[data-track-id="v2-0"]'),box=row.locator('.track-select');await expect(box).toBeChecked();await box.uncheck();await expect(row).not.toHaveClass(/track-selected/);await expect(box).not.toBeChecked();await box.check();await expect(row).toHaveClass(/track-selected/);await expect(box).toBeChecked();expect(await page.evaluate(()=>window.playerApp.player.currentTrack)).toBeNull();
- await page.setViewportSize({width:390,height:844});await expect(page.getByRole('button',{name:'Добавить выбранные треки в плейлисты',exact:true})).toBeVisible();
+ await page.setViewportSize({width:390,height:844});await expect(page.getByRole('button',{name:'В плейлист',exact:true})).toBeVisible();
 });

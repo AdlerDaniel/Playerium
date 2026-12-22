@@ -1,8 +1,9 @@
-import {normalizeSearch} from './music-match.js';
+import {songQuery} from './music-match.js';
 import { normalizeTrackTitle } from "./track-title.js";
 import {isInternalAudioFile} from './internal-audio-files.js';
 import {retireLibraryFeatures} from './local-library.js';
 import {applyTrackEdits,trackRange,validateTrackEdits} from './track-edits.js';
+import {requestResult,restorePlaylistOrder,writePlaylistChanges} from './playlist-membership.js';
 /**
  * Spotify Local Player - Library & Database Layer
  * IndexedDB persistence for tracks, playlists, folders, and likes.
@@ -20,6 +21,7 @@ export class Library {
     this.db = null;
     this.tracks = new Map(); // id -> track
     this.playlists = new Map(); // id -> playlist
+    this.playlistMembershipEdits = new Map();
     this.folders = [];
     this.audioBlobs = new Map(); // id -> Blob/File (for active session playback)
     this.fileHandles = new Map(); // id -> FileSystemFileHandle (if supported)
@@ -206,10 +208,15 @@ export class Library {
     const task=this.importChain.catch(()=>{}).then(async()=>{
       const track=this.tracks.get(id);if(!track||track.catalog)throw Error('Трек больше не находится в медиатеке.');
        if(edits.trim&&track.duration>0&&edits.trim.end>track.duration+.05)throw Error('Конец выходит за длительность записи.');
-      const updated=applyTrackEdits({...track,userEdits:{...track.userEdits,...edits},metadataVersion:3});
+      const editClocks={...track.editClocks};
+      for(const field of Object.keys(edits)){
+        if(field!=='coverBlob'&&JSON.stringify(track.userEdits?.[field])===JSON.stringify(edits[field]))continue;
+        editClocks[field]={at:Math.max(Date.now(),(editClocks[field]?.at||0)+1),by:crypto.randomUUID()};
+      }
+      const updated=applyTrackEdits({...track,editClocks,userEdits:{...track.userEdits,...edits},metadataVersion:3});
       await this.putInStore('tracks',{...updated,pictureUrl:null});
       Object.assign(track,updated);track.pictureUrl=track.pictureBlob?this.coverURL(id,track.pictureBlob):null;
-      this.onLibraryChanged?.();return track;
+      this.onLibraryChanged?.();this.onManualTrackEdit?.();return track;
     });
     this.importChain=task;return task;
   }
@@ -296,15 +303,23 @@ export class Library {
     await this.importChain.catch(()=>{});
     const track=this.tracks.get(id);if(!track)return;
     const removed=new Set(this.removedSources);if(track.sourceKey)removed.add(track.sourceKey);const canonical=documentKey(track.nativeUri);if(canonical)removed.add(canonical);
-    const playlists=this.getPlaylists().map(p=>({...p,trackIds:p.trackIds.filter(t=>t!==id)}));
     const tx=this.db.transaction(['tracks','files','playlists','settings'],'readwrite');
+    const done=new Promise((resolve,reject)=>{tx.oncomplete=resolve;tx.onabort=()=>reject(tx.error);});
+    done.catch(()=>{});
+    const store=tx.objectStore('playlists');
+    const playlists=(await requestResult(store.getAll())).filter(playlist=>playlist.trackIds.includes(id));
     tx.objectStore('tracks').delete(id);tx.objectStore('files').delete(id);
     tx.objectStore('settings').put({key:'removedTracks',value:[...removed]});
-    for(const p of playlists)tx.objectStore('playlists').put(p);
-    await new Promise((resolve,reject)=>{tx.oncomplete=resolve;tx.onerror=tx.onabort=()=>reject(tx.error);});
+    for(const p of playlists)store.put({...p,trackIds:p.trackIds.filter(t=>t!==id)});
+    await done;
     this.removedSources=removed;this.tracks.delete(id);this.audioBlobs.delete(id);
     if(this.coverUrls.has(id))URL.revokeObjectURL(this.coverUrls.get(id));this.coverUrls.delete(id);
-    for(const p of playlists)this.playlists.set(p.id,p);
+    for(const p of playlists){
+      const trackIds=p.trackIds.filter(t=>t!==id);
+      this.recordPlaylistMembership(p.id,p.trackIds,trackIds);
+      const live=this.playlists.get(p.id);
+      if(live)live.trackIds=trackIds;
+    }
     this.onLibraryChanged?.();
   }
 
@@ -332,8 +347,14 @@ export class Library {
   }
 
   async createPlaylist(name, description = "") {
+    const playlist = this.newPlaylistRecord(name, description);
+    await writePlaylistChanges(this, [], [], (_latest, save) => save(playlist));
+    return playlist;
+  }
+
+  newPlaylistRecord(name, description = "") {
     const id = "pl_" + Date.now() + "_" + Math.random().toString(36).substring(2, 7);
-    const playlist = {
+    return {
       id,
       name: name || `Мой плейлист #${this.playlists.size + 1}`,
       description,
@@ -342,46 +363,111 @@ export class Library {
       updatedAt: Date.now(),
       coverUrl: null
     };
-    this.playlists.set(id, playlist);
-    await this.putInStore("playlists", playlist);
-    if (this.onLibraryChanged) this.onLibraryChanged();
-    return playlist;
   }
 
-  async renamePlaylist(id, newName, newDesc) {
-    const playlist = this.playlists.get(id);
-    if (!playlist) return;
-    playlist.name = newName || playlist.name;
-    if (typeof newDesc === "string") playlist.description = newDesc;
-    playlist.updatedAt = Date.now();
-    await this.putInStore("playlists", playlist);
-    if (this.onLibraryChanged) this.onLibraryChanged();
+  changePlaylist(id, edit) {
+    return writePlaylistChanges(this, [id], [], (latest, save) => {
+      const playlist = latest.get(id);
+      if (!playlist) return;
+      const next = edit(playlist);
+      if (next) save(next);
+      return next;
+    });
   }
 
-  async deletePlaylist(id) {
-    this.playlists.delete(id);
-    await this.deleteFromStore("playlists", id);
-    if (this.onLibraryChanged) this.onLibraryChanged();
+  renamePlaylist(id, newName, newDesc) {
+    return this.changePlaylist(id, playlist => ({
+      ...playlist,
+      name: newName || playlist.name,
+      description: typeof newDesc === 'string' ? newDesc : playlist.description
+    }));
   }
 
-  async addTrackToPlaylist(playlistId, trackId) {
-    const playlist = this.playlists.get(playlistId);
-    if (!playlist) return;
-    if (!playlist.trackIds.includes(trackId)) {
-      playlist.trackIds.push(trackId);
-      playlist.updatedAt = Date.now();
-      await this.putInStore("playlists", playlist);
-      if (this.onLibraryChanged) this.onLibraryChanged();
-    }
+  deletePlaylist(id) {
+    return writePlaylistChanges(this, [id], [], (latest, _save, remove) => {
+      if (latest.get(id)) remove(id);
+    });
   }
 
-  async removeTrackFromPlaylist(playlistId, trackId) {
-    const playlist = this.playlists.get(playlistId);
-    if (!playlist) return;
-    playlist.trackIds = playlist.trackIds.filter((id) => id !== trackId);
-    playlist.updatedAt = Date.now();
-    await this.putInStore("playlists", playlist);
-    if (this.onLibraryChanged) this.onLibraryChanged();
+  addTrackToPlaylist(playlistId, trackId) {
+    return this.changePlaylist(playlistId, playlist => {
+      if (!playlist.trackIds.includes(trackId)) return { ...playlist, trackIds: [...playlist.trackIds, trackId] };
+    });
+  }
+
+  removeTrackFromPlaylist(playlistId, trackId) {
+    return this.changePlaylist(playlistId, playlist => {
+      if (playlist.trackIds.includes(trackId)) return { ...playlist, trackIds: playlist.trackIds.filter(id => id !== trackId) };
+    });
+  }
+
+  recordPlaylistMembership(playlistId, before, after) {
+    const oldIds = new Set(before), newIds = new Set(after);
+    const edits = this.playlistMembershipEdits.get(playlistId) || new Map();
+    for (const id of oldIds) if (!newIds.has(id)) edits.set(id, (edits.get(id) || 0) + 1);
+    for (const id of newIds) if (!oldIds.has(id)) edits.set(id, (edits.get(id) || 0) + 1);
+    this.playlistMembershipEdits.set(playlistId, edits);
+  }
+
+  async transferPlaylistTracks({ trackIds, sourceId, destinationId, name, move = false }) {
+    const ids = [...new Set(trackIds)];
+    const newName = name?.trim();
+    if (!ids.length || (!destinationId && !newName)) throw Error('Выберите треки и плейлист.');
+    if ((move && !sourceId) || (sourceId && sourceId === destinationId)) throw Error('Выберите другой плейлист.');
+    const creating = !destinationId;
+    const involved = [sourceId, destinationId].filter(Boolean);
+    return writePlaylistChanges(this, involved, ids, (latest, save) => {
+      const source = latest.get(sourceId);
+      const target = creating ? this.newPlaylistRecord(newName) : latest.get(destinationId);
+      if ((sourceId && (!source || source.isFolderPlaylist)) || !target || target.isFolderPlaylist) {
+        throw Error('Этот плейлист больше недоступен.');
+      }
+      const previous = source?.trackIds || [];
+      const sourceTracks = new Set(previous);
+      if (sourceId && ids.some(id => !sourceTracks.has(id))) throw Error('Состав исходного плейлиста изменился. Выберите треки снова.');
+
+      const targeted = new Set(target.trackIds);
+      const added = ids.filter(id => !targeted.has(id));
+      const updatedTarget = { ...target, trackIds: [...target.trackIds, ...added] };
+      if (creating) updatedTarget.manualOrder = true;
+      if (added.length) save(updatedTarget);
+      const result = { name: target.name, destinationId: target.id, added: added.length, already: ids.length - added.length };
+      if (!move) return result;
+
+      const selected = new Set(ids);
+      save({ ...source, trackIds: previous.filter(id => !selected.has(id)) });
+      // Capture the revisions this transaction will publish for the affected links.
+      const expected = (playlistId, affected) => new Map(affected.map(id => [
+        id, (this.playlistMembershipEdits.get(playlistId)?.get(id) || 0) + 1
+      ]));
+      result.moved = ids.length;
+      result.undo = {
+        sourceId, destinationId: target.id, previous, ids, added, creating,
+        targetUpdatedAt: updatedTarget.updatedAt,
+        sourceEdits: expected(sourceId, ids), targetEdits: expected(target.id, added)
+      };
+      return result;
+    });
+  }
+
+  undoPlaylistTransfer(undo) {
+    const { sourceId, destinationId, previous, ids, added, creating, targetUpdatedAt, sourceEdits, targetEdits } = undo;
+    return writePlaylistChanges(this, [sourceId, destinationId], ids, (latest, save, remove) => {
+      const source = latest.get(sourceId), target = latest.get(destinationId);
+      const untouched = (playlistId, expected) => [...expected].every(([id, revision]) =>
+        this.playlistMembershipEdits.get(playlistId)?.get(id) === revision);
+      const sourceTracks = new Set(source?.trackIds), targetTracks = new Set(target?.trackIds);
+      if (!source || !target || !untouched(sourceId, sourceEdits) || !untouched(destinationId, targetEdits) ||
+          ids.some(id => sourceTracks.has(id)) || added.some(id => !targetTracks.has(id))) {
+        throw Error('В этих треках уже есть более свежие изменения. Перенос сохранён.');
+      }
+      save({ ...source, trackIds: restorePlaylistOrder(source.trackIds, previous, ids) });
+      if (!added.length) return;
+      const additions = new Set(added);
+      const remaining = target.trackIds.filter(id => !additions.has(id));
+      if (creating && !remaining.length && target.updatedAt === targetUpdatedAt) remove(destinationId);
+      else save({ ...target, trackIds: remaining });
+    });
   }
 
   getPlaylistTracks(playlistId) {
@@ -419,11 +505,9 @@ export class Library {
 
   search(query) {
     if (!query || !query.trim()) return this.getTracks();
-    const tokens=normalizeSearch(query).split(' ').filter(Boolean);
-    return this.getTracks().filter(t=>{
-      const text=normalizeSearch(`${t.title||''} ${t.artist||''}`);
-      return tokens.every(token=>text.includes(token));
-    });
+    const match=songQuery(query);
+    return this.getTracks().map(t=>[t,match(t)]).filter(([,rank])=>rank>=0)
+      .sort((a,b)=>b[1]-a[1]).map(([track])=>track);
   }
 
   sortTracks(tracks, sortBy = "dateAdded", sortAsc = true) {
@@ -510,8 +594,10 @@ export class Library {
       this.coverUrls.delete(id);
     }
     for (const p of this.getPlaylists()) {
-      if (p.folderSource === folder.source && folder.source) { await this.deleteFromStore("playlists", p.id); this.playlists.delete(p.id); }
-      else { p.trackIds = p.trackIds.filter(id => !removed.has(id)); await this.putInStore("playlists", p); }
+      if (p.folderSource === folder.source && folder.source) await this.deletePlaylist(p.id);
+      else if (p.trackIds.some(id => removed.has(id))) {
+        await this.changePlaylist(p.id, playlist => ({...playlist,trackIds:playlist.trackIds.filter(id=>!removed.has(id))}));
+      }
     }
     this.folders = this.folders.filter(f => f.id !== folderId);
     await this.deleteFromStore("folders", folderId);

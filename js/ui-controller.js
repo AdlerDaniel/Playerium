@@ -3,6 +3,7 @@ import {viewFingerprint,captureViewState,restoreViewState} from './view-stabilit
 import {mountCover,retainArtwork} from './artwork.js';
 import {collectionMenu,editPlaylist} from './collection-menu.js';
 import {showTrackMenu} from './track-menu.js';
+import {renderAlbum} from './music-albums.js';
 import {renderSearchView} from './search-view.js';
 import { bindSlider, syncPlaybackControls } from './playback-controls.js';
 import { renderSidebar, renderAllTracksView, renderHomeView, renderLibraryView, renderPlaylistView, renderArtistView, createActionBar } from "./library-views.js";
@@ -58,7 +59,7 @@ export class UIController {
     this.setupDropZone();
     // The native service can report a track before the WebView finishes loading.
     this.syncPlayerDisplay();
-    const restoreView=()=>{if(!document.hidden&&!this.voiceSearch?.active)this.refreshCurrentView();};
+    const restoreView=()=>{if(!document.hidden&&!this.voiceSearch?.active)this.refreshCurrentView({background:true});};
     document.addEventListener('visibilitychange',restoreView);window.addEventListener('pageshow',restoreView);
     setTimeout(() => this.updater.checkForUpdates(false), 2000);
   }
@@ -70,10 +71,12 @@ export class UIController {
   }
 
   initMobileState() {
-    this.isMobile = /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) || window.innerWidth <= 768;
+    const mobileLayout = () => !window.electronAPI?.usesWindowControlsOverlay &&
+      (/Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) || window.innerWidth <= 768);
+    this.isMobile = mobileLayout();
     document.body.classList.toggle('is-mobile',this.isMobile);
     window.addEventListener("resize", () => {
-      const mobileNow = /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) || window.innerWidth <= 768;
+      const mobileNow = mobileLayout();
       if (mobileNow !== this.isMobile) {
         this.isMobile = mobileNow;
         document.body.classList.toggle('is-mobile',mobileNow);
@@ -98,17 +101,24 @@ export class UIController {
     // Search input
     const searchInput = document.getElementById("mainSearchInput");
     const searchClear = document.getElementById("searchClearBtn");
+    searchInput.addEventListener("focus",()=>{
+      if(!this.isMobile&&this.currentView.type!=="search"&&!searchInput.value)this.navigateTo({type:"search",title:"Поиск"});
+    });
+    searchInput.addEventListener("keydown",e=>{
+      if(e.key==="Enter"&&!e.isComposing)this.searchSession?.set(searchInput.value,true);
+    });
     searchInput.addEventListener("input", (e) => {
       this.searchQuery = e.target.value;
       searchClear.classList.toggle("visible", !!this.searchQuery);
       if(this.currentView.type !== "search") this.navigateTo({type:"search",title:"Поиск"});
-      else this.refreshCurrentView();
+      else this.searchSession?.set(this.searchQuery,false,e.isComposing);
     });
+    searchInput.addEventListener('compositionend',()=>this.searchSession?.set(searchInput.value));
     searchClear.addEventListener("click", () => {
       searchInput.value = "";
       this.searchQuery = "";
       searchClear.classList.remove("visible");
-      this.refreshCurrentView();
+      this.searchSession?.set('');searchInput.focus();
     });
 
     for (const id of ["btnOpenSettings", "btnMobileProfile"]) {
@@ -167,7 +177,7 @@ export class UIController {
     });
 
     // Right Panel buttons
-    document.getElementById("btnToggleQueue").addEventListener("click", () => this.toggleRightPanel("queue"));
+    document.getElementById("btnToggleQueue").addEventListener("click", event => this.toggleRightPanel("queue",event.currentTarget));
     document.getElementById("btnCloseRightPanel").addEventListener("click", () => this.closeRightPanel());
 
     // Right panel tab switcher
@@ -283,6 +293,7 @@ export class UIController {
 
   bindPlayerEvents() {
     this.player.onPlayStateChange = (isPlaying) => {
+      this.searchSession?.updatePreview();
       const playIcon = document.getElementById("playerPlayIcon");
       const pauseIcon = document.getElementById("playerPauseIcon");
       if (playIcon && pauseIcon) {
@@ -324,6 +335,7 @@ export class UIController {
 
     this.player.onLoadingChange=track=>this.setPlaybackLoading(track);
     this.player.onTrackChange = (track) => {
+      this.searchSession?.updatePreview();
       if (!track) {
         document.getElementById('mobileMiniPlayer').classList.add('hidden');
         document.getElementById('mobileFullscreenPlayer').classList.remove('active');
@@ -457,6 +469,7 @@ export class UIController {
     this.player.onRepeatChange(this.player.repeatMode);
     this.player.onPlayStateChange(this.player.isPlaying);
     this.library.onLibraryChanged = () => {
+      if(this.library.initialScan||this.library.importing)return;
       this.queueLibraryRefresh();
       clearTimeout(this.coverRepairTimer);
       this.coverRepairTimer=setTimeout(()=>this.music?.repairCovers().catch(console.warn),1500);
@@ -479,6 +492,7 @@ export class UIController {
       this.history = this.history.slice(0, this.historyIndex + 1);
     }
     if (this.currentView.type === 'search' && view.type !== 'search') {
+      this.currentView.query=this.searchQuery;
       this.searchQuery = '';
       document.getElementById('mainSearchInput').value = '';
       document.getElementById('searchClearBtn').classList.remove('visible');
@@ -507,6 +521,7 @@ export class UIController {
     const fullscreen=document.getElementById('mobileFullscreenPlayer');
     if(fullscreen.classList.contains('active')){fullscreen.classList.remove('active');return true;}
     if(this.isRightPanelOpen){this.closeRightPanel();return true;}
+    if(this.listTrackSelection?.close())return true;
     if(this.historyIndex>0){this.navigateBack();return true;}
     return false;
   }
@@ -524,9 +539,21 @@ export class UIController {
     document.getElementById("btnNavForward").disabled = this.historyIndex >= this.history.length - 1;
   }
 
-  refreshCurrentView() {
+  refreshCurrentView({background=false}={}) {
+    if(background){
+      // OS resume and scanner notifications must not restart online requests,
+      // dismiss a dialog, or rebuild an unchanged album or artist page.
+      const type=this.currentView?.type;
+      if(type==='settings'||type==='search'){
+        this.searchSession?.updatePreview?.();
+        syncPlaybackControls(this.player);
+        return;
+      }
+      if(this.library.importing)return;
+      if(['album','artist'].includes(type)&&this.viewSignature===viewFingerprint(this))return;
+    }
     // Background library changes must not detach an active speech result listener.
-    if(this.currentView?.type==='search'&&this.voiceSearch?.active)return;
+    if(this.currentView?.type==='search'&&(this.voiceSearch?.active||document.activeElement?.matches('.mobile-search-input,#mainSearchInput')))return;
     const stable=['home','allTracks','library','playlist','liked'].includes(this.currentView?.type);
     const signature=stable?viewFingerprint(this):null;
     if(stable&&this.viewSignature===signature&&document.getElementById('mainViewContent').childElementCount){
@@ -539,10 +566,20 @@ export class UIController {
     if(view.type==='settings')return this.openSettings();
     this.voiceSearch?.cancel();
     if(view.type==='liked')view={type:'allTracks',title:'Добавленные'};
+    if(this.currentView.type!==view.type||this.currentView.id!==view.id){
+      this.trackSelection=null;
+      this.listTrackSelection=null;
+    }
     const scroll = document.getElementById('mainScrollContainer');
     if (this.currentView) this.currentView.scrollTop = scroll.scrollTop;
     const restoreScroll = preserveScroll ? scroll.scrollTop : view.scrollTop || 0;
     document.querySelector('#mainTopbar .home-filters')?.remove();
+    this.searchSession?.dispose();this.searchSession=null;
+    if(view.type==='search'&&view.query!==undefined){
+      this.searchQuery=view.query;
+      document.getElementById('mainSearchInput').value=view.query;
+      document.getElementById('searchClearBtn').classList.toggle('visible',!!view.query);
+    }
     this.currentView = view;
     scroll.style.removeProperty('--collection-color');
     document.body.dataset.view = view.type;
@@ -554,6 +591,7 @@ export class UIController {
     const focusedSearch = document.activeElement?.classList.contains("mobile-search-input");
     const caret = focusedSearch ? document.activeElement.selectionStart : null;
     const container = document.getElementById("mainViewContent");
+    container.classList.toggle('home-refresh',view.type==='home'&&(preserveScroll||!!window.desktopIntro));
     const shelfState=preserveScroll?captureViewState(container):[];
     retainArtwork(container);container.innerHTML = "";
 
@@ -572,6 +610,9 @@ export class UIController {
         break;
       case "playlist":
         this.renderPlaylistView(container, view.id);
+        break;
+      case "album":
+        renderAlbum(this,container,view.album).catch(e=>this.showToast(e.message,'error'));
         break;
       case "artist":
         this.renderArtistView(container, view.id);
@@ -619,27 +660,36 @@ export class UIController {
 
   // --- Right Panel (Now Playing / Queue) ---
 
-  toggleRightPanel(tab = "nowPlaying") {
-    const panel = document.getElementById("rightPanel");
+  toggleRightPanel(tab = "nowPlaying", opener) {
     if (this.isRightPanelOpen && this.activeRightTab === tab) {
       this.closeRightPanel();
     } else {
-      this.openRightPanel(tab);
+      this.openRightPanel(tab,opener);
     }
   }
 
-  openRightPanel(tab = "nowPlaying") {
+  openRightPanel(tab = "nowPlaying", opener) {
     this.isRightPanelOpen = true;
+    if(opener)this.rightPanelOpener=opener;
     document.getElementById("rightPanel").classList.remove("hidden");
     document.getElementById("btnToggleQueue").classList.toggle("active", tab === "queue");
     this.switchRightTab(tab);
     slideIn(document.getElementById("rightPanel"), this.isMobile ? 0 : 14, this.isMobile ? 16 : 0);
+    if(this.isMobile&&opener)document.getElementById("btnCloseRightPanel").focus({preventScroll:true});
   }
 
   closeRightPanel() {
     this.isRightPanelOpen = false;
     document.getElementById("rightPanel").classList.add("hidden");
     document.getElementById("btnToggleQueue").classList.remove("active");
+    const opener=this.rightPanelOpener;
+    this.rightPanelOpener=null;
+    const fullscreen=opener?.closest('.mobile-fullscreen-player');
+    if(fullscreen){
+      fullscreen.classList.add('active');
+      // The fullscreen observer clears inert before the trigger can receive focus.
+      queueMicrotask(()=>opener.focus({preventScroll:true}));
+    }else opener?.focus({preventScroll:true});
   }
 
   switchRightTab(tab) {
@@ -712,8 +762,8 @@ export class UIController {
 
   // --- Context Menus ---
 
-  showTrackContextMenu(x, y, track, playlistContext = null) {
-    return showTrackMenu(this,track,{x,y,playlistContext});
+  showTrackContextMenu(x, y, track, playlistContext = null, options = {}) {
+    return showTrackMenu(this,track,{x,y,playlistContext,...options});
   }
 
   showPlaylistContextMenu(x,y,playlist) {return collectionMenu(this,{playlist,tracks:this.library.getPlaylistTracks(playlist.id),anchor:{getBoundingClientRect:()=>({left:x,bottom:y})}});}
@@ -780,7 +830,7 @@ export class UIController {
     };image.src=url;
   }
 
-  queueLibraryRefresh({skipSettings=false}={}){this.libraryRefreshSkipSettings=this.libraryRefreshSkipSettings===undefined?skipSettings:this.libraryRefreshSkipSettings&&skipSettings;if(this.libraryRefreshTimer)return;this.libraryRefreshTimer=setTimeout(()=>requestAnimationFrame(()=>{const skip=this.libraryRefreshSkipSettings;this.libraryRefreshSkipSettings=undefined;this.libraryRefreshTimer=null;this.renderSidebar();if(!(skip&&this.currentView.type==='settings'))this.refreshCurrentView();}),80);}
+  queueLibraryRefresh({skipSettings=false}={}){this.libraryRefreshSkipSettings=this.libraryRefreshSkipSettings===undefined?skipSettings:this.libraryRefreshSkipSettings&&skipSettings;if(this.libraryRefreshTimer)return;this.libraryRefreshTimer=setTimeout(()=>requestAnimationFrame(()=>{const skip=this.libraryRefreshSkipSettings;this.libraryRefreshSkipSettings=undefined;this.libraryRefreshTimer=null;this.renderSidebar();if(!(skip&&this.currentView.type==='settings'))this.refreshCurrentView({background:true});}),80);}
   setPlaybackLoading(track){
     clearTimeout(this.playbackLoadingTimer);this.pendingPlayback=track;this.playbackLoadingVisible=false;document.getElementById('playbackLoadingStatus')?.remove();this.updatePendingPlayback();
     if(track)this.playbackLoadingTimer=setTimeout(()=>{if(this.pendingPlayback!==track)return;this.playbackLoadingVisible=true;const status=loadingIndicator('Подготовка: '+track.title);status.id='playbackLoadingStatus';document.querySelector('.main-view-container').append(status);this.updatePendingPlayback();},140);

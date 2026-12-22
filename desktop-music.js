@@ -34,6 +34,7 @@ function createPageFetcher(net){return createNativeFetcher(net,true);}
 function sourceURL(value) {
   const u=new URL(value);
   const h=u.hostname.toLowerCase();
+  if(/^https:\/\/(?:mp3astra\.com\/mp3\/[\w-]{32,1536}|stream\.get-tune\.net\/file\/\d+\/[\w-]+\/[\w().-]+\.mp3)$/.test(u.href))return u.href;
   if(h==='hit.music2019.su'&&u.protocol==='https:'&&!u.username&&!u.password&&!u.port&&!u.search&&!u.hash&&/^\/track\/\d+$/.test(u.pathname))return u.href;
   if(['muzend.net','musify.club','topmusicua.com','miyzvuk.net'].includes(h)&&(u.search||u.hash))throw Error('Недопустимая запись');
   if(u.protocol!=='https:'||u.username||u.password||u.port || !(h==='www.youtube.com'||h==='music.youtube.com'||h==='youtube.com'||h==='youtu.be'||h==='soundcloud.com'||h.endsWith('.bandcamp.com')||h==='audius.co'||h==='archive.org'||(h==='muzend.net'&&/^\/uploads\/music\/[^?#]+\.mp3$/i.test(u.pathname)&&!u.search)||(h==='musify.club'&&/^\/track\/pl\/\d+\/[^/?#]+\.mp3$/i.test(u.pathname)&&!u.search)||(h==='miyzvuk.net'&&/^\/uploads\/public_files\/[^?#]+\.mp3$/i.test(u.pathname)&&!u.search&&!u.hash)||(h==='topmusicua.com'&&/^\/uploads\/files\/[^?#]+\.mp3$/i.test(u.pathname)&&!u.search)))throw Error('Недопустимая запись');
@@ -53,6 +54,17 @@ async function hitMusicInfo(page,fetcher) {
 function catalogURL(provider,query) {
   const q=encodeURIComponent(query);
   switch(provider) {
+    case 'astra':return 'https://mp3astra.com/catalog/song/'+q.replace(/%20/g,'+').replace(/'/g,'%27');
+    case 'gettune':
+      if(!/^\d+-[a-z0-9-]+(?:\/page\/[1-9]\d?)?$/.test(query))throw Error('Недопустимый исполнитель');
+      return 'https://get-tune.net/song/'+query+'/';
+    case 'archive':return 'https://archive.org/advancedsearch.php?q='+encodeURIComponent('mediatype:audio AND (title:('+query+') OR creator:('+query+'))')+'&fl[]=identifier&rows=4&output=json';
+    case 'archiveFiles':
+      if(!/^[a-zA-Z0-9][\w.-]{0,149}$/.test(query))throw Error('Недопустимый запрос');
+      return 'https://archive.org/metadata/'+query;
+    case 'itunesAlbums':return `https://itunes.apple.com/search?term=${q}&entity=album&limit=18&country=US`;
+    case 'itunesAlbumTracks':if(!/^\d{1,20}$/.test(query))throw Error('Недопустимый альбом');return `https://itunes.apple.com/lookup?id=${query}&entity=song&limit=200&country=US`;
+    case 'deezerAlbumTracks':if(!/^[0-9]{1,20}$/.test(query))throw Error('Недопустимый альбом');return 'https://api.deezer.com/album/'+query+'/tracks?limit=200';
     case 'deezerArtists':return `https://api.deezer.com/search/artist?q=${q}&limit=25`;
     case 'itunesArtists':return `https://itunes.apple.com/search?term=${q}&entity=musicArtist&limit=25&country=US`;
     case 'deezerArtistTop':if(!/^\d{1,20}$/.test(query))throw Error('Недопустимый запрос');return `https://api.deezer.com/artist/${query}/top?limit=100`;
@@ -109,9 +121,30 @@ class DesktopMusic {
 
     }catch{}
   }
-  run(args,id,timeout=45000) {
+  async tagDirectMp3(input,info,id) {
+    const folder=path.dirname(input),output=path.join(folder,'audio.mp3');
+    // Only local, already validated inputs. Copy MPEG frames without re-encoding.
+    const args=['-nostdin','-loglevel','error','-y','-protocol_whitelist','file','-f','mp3','-i',input];
+    if(info.thumbnail){
+      const cover=await this.request('artwork',{url:info.thumbnail},id);
+      const image=path.join(folder,cover.type==='image/png'?'cover.png':cover.type==='image/webp'?'cover.webp':'cover.jpg');
+      await fs.writeFile(image,Buffer.from(cover.base64,'base64'));
+      args.push('-protocol_whitelist','file','-f','image2','-pattern_type','none','-i',image);
+    }
+    args.push('-map','0:a:0','-c:a','copy','-id3v2_version','3');
+    if(info.thumbnail)args.push('-map','1:v:0','-c:v','mjpeg','-disposition:v','attached_pic');
+    else args.push('-map','0:v:0?','-c:v','copy');
+    for(const [key,value] of Object.entries({title:info.title,artist:info.artist,album:info.album,genre:info.genre,
+        date:info.release_year,track:info.track_number,isrc:info.isrc,lyrics_lrc:info.meta_lyrics_lrc})){
+      if(value)args.push('-metadata',key+'='+String(value));
+    }
+    args.push(output);
+    await this.run(args,id,30000,true);
+    return output;
+  }
+  run(args,id,timeout=45000,ffmpeg=false) {
     return new Promise((resolve,reject)=>{
-      const child=spawn(path.join(this.tools,'yt-dlp.exe'),['--ignore-config','--no-warnings','--impersonate','chrome','--socket-timeout','15','--retries','1','--js-runtimes',`node:${process.execPath}`,'--ffmpeg-location',this.tools,...args],
+      const child=spawn(path.join(this.tools,ffmpeg?'ffmpeg.exe':'yt-dlp.exe'),ffmpeg?args:['--ignore-config','--no-warnings','--impersonate','chrome','--socket-timeout','15','--retries','1','--js-runtimes',`node:${process.execPath}`,'--ffmpeg-location',this.tools,...args],
         {windowsHide:true,env:{...process.env,ELECTRON_RUN_AS_NODE:'1'},stdio:['ignore','pipe','pipe']});
       this.active.set(id,child);let out='',error='';const timer=setTimeout(()=>{this.cancel(id);reject(Error('Не удалось соединиться с аудиосервисом. Время ожидания истекло.'));},timeout);
       child.stdout.on('data',data=>{out+=data;if(out.length>12*1024*1024){out=out.slice(0,12*1024*1024);this.cancel(id);}});
@@ -160,7 +193,7 @@ class DesktopMusic {
         const response=await this.fetcher(catalogURL(payload.provider,query),{signal:controller.signal,headers:{'User-Agent':'Playerium/1.6.0 (https://github.com/AdlerDaniel/Playerium)'}});
         if(!response.ok)throw Error('Не удалось получить результаты');
         const text=await response.text();if(text.length>4*1024*1024)throw Error('Некорректный ответ');
-        return ['bandcamp','muzend','musify','topmusicua','miyzvuk'].includes(payload.provider)?text:JSON.parse(text);
+        return ['astra','gettune','bandcamp','muzend','musify','topmusicua','miyzvuk'].includes(payload.provider)?text:JSON.parse(text);
       }finally{clearTimeout(timer);this.requests.delete(id);}
     }
     if(operation==='search') {
@@ -185,6 +218,10 @@ class DesktopMusic {
       }
       const url=payload.provider==='youtubeMusic'?`https://music.youtube.com/search?q=${encodeURIComponent(query)}#songs`:payload.provider==='soundcloud'?`scsearch12:${query}`:`ytsearch12:${query} official audio`;
       return JSON.parse(await this.run(['--flat-playlist','--dump-single-json','--playlist-end','12','--ignore-errors','--skip-download','--',url],id));
+    }
+    if(operation==='preview'){
+      if(!/^song_[\da-f]+$/.test(payload.track?.id||''))throw Error('Недопустимая запись');
+      return this.download(payload,id,true);
     }
     if(operation==='download') {
       if(!/^song_[\da-f]+$/.test(payload.track?.id||''))throw Error('Недопустимая запись');
@@ -223,30 +260,46 @@ class DesktopMusic {
     const record=(await this.records())[downloadId];if(!record||record.fullPath!==original)return;
     Object.assign(record,{fullPath:file.fullPath,folderSource:file.folderSource,folderName:file.folderName});await this.saveRecords();
   }
-  async download({track,folderSource},id) {
+  async download({track,folderSource,cacheToken,keep},id,preview=false) {
+    const cacheDir=path.join(this.app.getPath('userData'),'listen-cache');
+    const cached=!preview&&cacheToken;
+    if(cached&&!/^[a-f0-9-]{36}\.(mp3|m4a|ogg|opus|flac|aac|wav)$/.test(cacheToken))throw Error('Недопустимая запись');
+    let streamed=false;
     const records=await this.records();
-    if(records[track.id]){const saved=await this.descriptor(records[track.id]).catch(()=>null);if(saved){await this.onRoot(saved.folderSource);return saved;}}
+    if(!preview&&records[track.id]){const saved=await this.descriptor(records[track.id]).catch(()=>null);if(saved){await this.onRoot(saved.folderSource);return saved;}}
+    let root;
+    if(!preview){
     const selected=folderSource?await this.authorize(folderSource):await fs.realpath(this.app.getPath('music'));
     const target=path.basename(selected).toLowerCase()==='playerium'?selected:path.join(selected,'Playerium');
-    await fs.mkdir(target,{recursive:true});const root=await fs.realpath(target);
+    await fs.mkdir(target,{recursive:true});root=await fs.realpath(target);
     if(!isInside(selected,root))throw Error('Папка Playerium находится за пределами выбранной папки. Выберите другую папку музыки.');
     await this.onRoot(root);
+    }
     const staging=await fs.mkdtemp(path.join(this.app.getPath('temp'),'playerium-song-'));
     let committed,lastError;
     try {
       const {audioCandidate,sameRecording,isVariant}=await import('./js/music-match.js');
-      for(const source of (track.sources||[]).slice(0,8)) {
+      for(const source of cached?[{}]:(track.sources||[]).slice(0,8)) {
         try {
           for(const file of await fs.readdir(staging))await fs.rm(path.join(staging,file),{recursive:true,force:true});
           this.onProgress({id:track.id,state:'downloading'});
+          let info,directMp3,directHosts={};
+          if(cached){
+            const ext=path.extname(cacheToken).slice(1);
+            const input=path.join(staging,'source.'+ext);
+            await fs.copyFile(path.join(cacheDir,track.id+'-'+cacheToken),input);
+            info={id:track.id,title:track.title,artist:track.artist,ext,extractor:'generic',url:require('node:url').pathToFileURL(input).href};
+            if(ext==='mp3')directMp3=input;
+          }else{
           let url=sourceURL(source.url);
-          const directHosts={muzend:'muzend.net',musify:'musify.club',topmusicua:'topmusicua.com',miyzvuk:'miyzvuk.net',hitmusic:'cdn.music2019.su'};
-          const info=source.provider==='hitmusic'?await hitMusicInfo(url,this.pageFetcher):directHosts[source.provider]?{id:path.basename(new URL(url).pathname,'.mp3'),title:source.title,artist:source.artist,duration:source.duration,url,ext:'mp3',extractor:'generic',webpage_url:url}:JSON.parse(await this.run(['--dump-single-json','--skip-download','-f',FULL_AUDIO,'--',url],id,60000));
+          if(source.provider==='archive'&&!/^https:\/\/archive\.org\/download\/[a-zA-Z0-9][\w.-]{0,149}\/[^/?#]+\.mp3$/i.test(url))throw Error('Недопустимая запись');
+          directHosts={astra:'mp3astra.com',gettune:'stream.get-tune.net',archive:'archive.org',muzend:'muzend.net',musify:'musify.club',topmusicua:'topmusicua.com',miyzvuk:'miyzvuk.net',hitmusic:'cdn.music2019.su'};
+          info=source.provider==='hitmusic'?await hitMusicInfo(url,this.pageFetcher):directHosts[source.provider]?{id:path.basename(new URL(url).pathname,'.mp3'),title:source.title,artist:source.artist,duration:source.duration,url,ext:'mp3',extractor:'generic',webpage_url:url}:JSON.parse(await this.run(['--dump-single-json','--skip-download','-f',FULL_AUDIO,'--',url],id,60000));
           if(source.provider==='hitmusic')url=info.url;
           if(directHosts[source.provider]&&new URL(url).hostname!==directHosts[source.provider])throw Error('Недопустимая запись');
           const actual=audioCandidate(info,source.provider);
           if(!actual || isVariant(info.title,track.title) || !sameRecording(track,actual))continue;
-          if(['musify','miyzvuk','hitmusic'].includes(source.provider)) {
+          if(['astra','gettune','musify','miyzvuk','hitmusic','archive'].includes(source.provider)) {
             // This host serves the full public audio to native requests; its site
             // extractor handles pages rather than the player MP3 endpoint.
             const controller=new AbortController();this.requests.set(id,controller);const timer=setTimeout(()=>controller.abort(),180000);
@@ -254,12 +307,34 @@ class DesktopMusic {
               const response=await this.audioFetcher(url,{signal:controller.signal});
               if(!response.ok||!/^audio\//i.test(response.headers.get('content-type')||''))throw Error('Не удалось получить полную запись.');
               const input=path.join(staging,'source.mp3');const handle=await fs.open(input,'wx');let size=0;
-              try{for await(const chunk of response.body){size+=chunk.length;if(size>256*1024*1024)throw Error('Некорректный файл');await handle.write(chunk);}}finally{await handle.close();}
+              let push=preview&&this.onChunk, pending=[],length=0;
+              const flush=()=>{
+                const bytes=Buffer.concat(pending,length);
+                pending=[];length=0;
+                if(!streamed&&bytes.toString('ascii',0,3)!=='ID3'&&!(bytes[0]===255&&(bytes[1]&224)===224)){push=null;return;}
+                streamed=true;push(bytes);
+              };
+              try{
+                for await(const chunk of response.body){
+                  size+=chunk.length;
+                  if(size>(preview?32:256)*1024*1024)throw Error('Некорректный файл');
+                  await handle.writeFile(chunk);
+                  if(push){
+                    pending.push(chunk);length+=chunk.length;
+                    if(length>=(streamed?131072:32768))flush();
+                  }
+                }
+                const expected=Number(response.headers.get('content-length'));
+                if(expected&&!response.headers.get('content-encoding')&&size!==expected)throw Error('Неполная запись');
+                if(length)flush();
+              }finally{await handle.close();}
               // Public players can label an MP4/AAC recording as audio/mpeg.
               const header=Buffer.alloc(12),reader=await fs.open(input,'r');try{await reader.read(header,0,12,0);}finally{await reader.close();}
               if(header.toString('ascii',4,8)==='ftyp')info.ext='m4a';
+              else if(header.toString('ascii',0,3)==='ID3'||(header[0]===255&&(header[1]&0xe0)===0xe0))directMp3=input;
               info.url=require('node:url').pathToFileURL(input).href;
             }finally{clearTimeout(timer);this.requests.delete(id);}
+          }
           }
           if(track.album){info.album=track.album;info.meta_album=track.album;}
           // Metadata chosen from the recording catalog is embedded into the audio.
@@ -269,28 +344,52 @@ class DesktopMusic {
           if(typeof track.lyricsData?.synced==='string'&&track.lyricsData.synced)info.meta_lyrics_lrc=track.lyricsData.synced.slice(0,100000);
           info.track=info.title;if(track.year){info.release_year=track.year;info.meta_date=String(track.year);info.release_date=String(track.year)+'0101';}if(track.trackNo)info.track_number=track.trackNo;
           if(track.pictureUrl && /^https:\/\/(?:[^/]+\.)?(?:mzstatic\.com|dzcdn\.net|ytimg\.com|ggpht\.com|googleusercontent\.com|bcbits\.com|audius\.co|sndcdn\.com)\//i.test(track.pictureUrl)){info.thumbnail=track.pictureUrl;info.thumbnails=[{url:track.pictureUrl,id:'cover'}];}
+          let output;
+          if(directMp3){
+            if(preview){
+              output=path.join(staging,'audio.mp3');
+              await fs.rename(directMp3,output);
+            }else{
+              // Unsupported tags, covers or formats fall back to the normal importer.
+              try{output=await this.tagDirectMp3(directMp3,info,id);}
+              catch{await fs.rm(path.join(staging,'audio.mp3'),{force:true});}
+            }
+          }
+          if(!output){
           const meta=path.join(staging,'recording.json');await fs.writeFile(meta,JSON.stringify(info));
           const audioFormat='mp3';
           const downloadArgs=['--load-info-json',meta,'--no-playlist','--quiet','--no-progress','--max-filesize','256M','-f',FULL_AUDIO,'-x','--audio-format',audioFormat,'--audio-quality','0','--embed-metadata','--embed-thumbnail','--convert-thumbnails','jpg','--write-thumbnail','-o',path.join(staging,'audio.%(ext)s'),'--print','after_move:filepath'];
           if(directHosts[source.provider])downloadArgs.unshift('--force-generic-extractor');
-          if(['musify','miyzvuk','hitmusic'].includes(source.provider))downloadArgs.unshift('--enable-file-urls');
-          let output;
+          if(['astra','gettune','musify','miyzvuk','hitmusic','archive'].includes(source.provider)||cached)downloadArgs.unshift('--enable-file-urls');
           try{output=await this.run(downloadArgs,id,600000);}catch(error){
             if(!/thumbnail|image|cover|convert.*jpg/i.test(error.message))throw error;
             output=await this.run(downloadArgs.filter(arg=>!['--embed-thumbnail','--convert-thumbnails','jpg','--write-thumbnail'].includes(arg)),id,600000);
           }
+          }
           const audio=output.split(/\r?\n/).at(-1);if(!isInside(staging,audio)||!/^audio\.(m4a|mp3|opus|ogg|flac|aac|wav)$/i.test(path.basename(audio)))throw Error('Некорректный файл');
-          if(path.extname(audio).toLowerCase()==='.mp3')await embedMp3Lyrics(audio,track.lyricsData?.plain);
+          if(!preview&&path.extname(audio).toLowerCase()==='.mp3')await embedMp3Lyrics(audio,track.lyricsData?.plain);
           const {parseFile}=await import('music-metadata');const decoded=await parseFile(audio);
           const expected=track.duration||source.duration;
           if(!(decoded.format.duration>0)||(expected&&Math.abs(decoded.format.duration-expected)>Math.max(8,expected*.04)))throw Error('Полная запись не совпадает с выбранной версией.');
+          if(preview){
+            if((await fs.stat(audio)).size>32*1024*1024)throw Error('Запись слишком большая для прослушивания');
+            const ext=path.extname(audio).slice(1),size=(await fs.stat(audio)).size;
+            const result={ext,size,streamed};
+            if(!streamed)result.audio=(await fs.readFile(audio)).toString('base64');
+            if(keep){
+              await fs.mkdir(cacheDir,{recursive:true});
+              result.cacheToken=require('node:crypto').randomUUID()+'.'+ext;
+              await fs.copyFile(audio,path.join(cacheDir,track.id+'-'+result.cacheToken),constants.COPYFILE_EXCL);
+            }
+            return result;
+          }
           const name=`${track.artist} - ${track.title}`.replace(/[<>:"/\\|?*\x00-\x1f]/g,'').slice(0,120).trim();
           const fullPath=path.join(root,`${name} [${track.id.slice(5)}]${path.extname(audio)}`);
           await fs.copyFile(audio,fullPath,constants.COPYFILE_EXCL);committed=fullPath;
           const metadata={title:info.title,artist:info.artist,album:info.album||'',year:info.release_year||'',trackNo:info.track_number||0,genre:info.genre||'',isrc:info.isrc||'',duration:decoded.format.duration};
           records[track.id]={fullPath,folderSource:root,folderName:path.basename(root),downloadId:track.id,metadata};await this.saveRecords();
           return this.descriptor(records[track.id]);
-        }catch(error){if(committed)throw error;lastError=error;}
+        }catch(error){if(committed||streamed)throw error;lastError=error;}
       }
       throw Error(downloadError(lastError),{cause:lastError});
     }catch(error){if(committed){for(const suffix of ['','.playerium.json','.jpg'])await fs.rm(committed+suffix,{force:true}).catch(()=>{});}throw error;}

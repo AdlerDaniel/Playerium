@@ -1,10 +1,12 @@
 {
   "name": "playerium",
-  "version": "1.7.64",
+  "version": "1.7.72",
   "description": "Playerium - Modern Spotify-style local music player for PC and Android",
   "main": "main.js",
   "scripts": {
     "start": "electron .",
+    "build:rust": "cargo build --locked --manifest-path desktop/Cargo.toml && node desktop/package.cjs",
+    "start:rust": "npm run build:rust && node desktop/launch.cjs",
     "build": "electron-builder",
     "build:win": "electron-builder --win --x64 --publish never",
     "test": "node --test tests/*.test.cjs",

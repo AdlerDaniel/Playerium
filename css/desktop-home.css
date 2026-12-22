@@ -1,0 +1,135 @@
+.interface-refresh .home-dashboard.desktop-home {
+  --inset:clamp(20px,2.4vw,48px);
+  position:relative; isolation:isolate; display:grid;container-type:inline-size;
+  grid-template-columns:minmax(0,1fr); align-content:start;
+  padding:0 var(--inset) 38px; min-height:100%;
+  background:var(--sp-dark-900);
+}
+.desktop-home .mix-hero {
+  isolation:isolate; position:relative; overflow:hidden;
+  margin:0 calc(-1 * var(--inset)); padding:18px var(--inset) 40px;
+  min-height:clamp(270px,24vw,380px); display:flex; flex-direction:column;
+  background:var(--scene-shade,var(--sp-dark-900));color:#fff;
+}
+.mix-hero canvas,.mix-hero::before,.mix-hero::after,.mix-glints {
+  position:absolute; inset:0; width:100%;height:100%;pointer-events:none;z-index:-1;
+}
+.mix-hero canvas {z-index:-3}
+.mix-hero::before {
+  content:"";z-index:-2;
+  background:linear-gradient(90deg,color-mix(in srgb,var(--scene-ink) 96%,transparent) 0%,color-mix(in srgb,var(--scene-shade) 88%,transparent) 22%,color-mix(in srgb,var(--scene-shade) 40%,transparent) 47%,transparent 68%),linear-gradient(180deg,color-mix(in srgb,var(--scene-ink) 30%,transparent),transparent 35%);
+}
+.mix-hero::after {content:""; background:linear-gradient(transparent 78%,var(--sp-dark-900) 100%)}
+.mix-glints {
+  background:radial-gradient(circle at 54% 17%,#fff 0 1px,transparent 2px),radial-gradient(circle at 86% 13%,#fff 0 1px,transparent 2px),radial-gradient(circle at 63% 28%,#fff 0 1px,transparent 2px),radial-gradient(circle at 36% 32%,var(--scene-mist) 0 1px,transparent 2px);
+}
+.mix-glints::before {
+  content:"";position:absolute;top:11%;left:62%;width:115px;height:1px;
+  background:linear-gradient(90deg,#fff,transparent);transform:rotate(-22deg);opacity:0;
+}
+.mix-glints::after {
+  content:"";position:absolute;top:70%;left:71%;width:5%;height:1px;
+  box-shadow:12px 3px #ffd197,-10px 6px #ffc585,0 11px #ffd799,6px 15px #ffd998,-14px 19px #ffae7e;
+}
+.interface-refresh .desktop-home .home-filters {padding:0 48px 0 0;margin:0;gap:7px}
+.interface-refresh .desktop-home .home-filters .pill-btn,.desktop-home .home-customize,.desktop-home .mix-refresh {
+  background:#ffffff19;color:#fff;border:1px solid #ffffff1a;border-radius:30px;
+}
+.interface-refresh .desktop-home .home-filters .pill-btn {font-size:13px;font-weight:550;padding:6px 16px;min-height:34px}
+.interface-refresh .desktop-home .home-filters .pill-btn.active {background:white;color:var(--scene-ink)}
+.interface-refresh .desktop-home .home-customize {position:absolute;top:16px;right:var(--inset);color:white;background:color-mix(in srgb,var(--scene-ink) 55%,transparent);margin:0}
+.mix-info {margin:auto 0; padding:24px 0 8px;max-width:56%}
+.mix-info h1 {font-size:clamp(44px,5.1vw,82px);font-weight:750;letter-spacing:-.025em;line-height:1.04;color:white;margin:0}
+.mix-info p {color:var(--scene-mist);font-size:clamp(14px,1.22vw,19px);margin:10px 0 24px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mix-actions {display:flex;align-items:center;gap:10px}
+.mix-actions button {color:var(--scene-ink);background:white;display:inline-flex;align-items:center;justify-content:center;gap:8px;height:46px;padding:0 23px 0 17px;border-radius:32px;font-size:15px;font-weight:700}
+.mix-actions svg {fill:currentColor;width:24px;height:24px}
+.mix-play::after {content:"Слушать"}
+.mix-play[data-playing=true]::after {content:"Пауза"}
+.mix-actions .mix-refresh {color:white;width:46px;padding:0;background:#ffffff20}
+.mix-actions .mix-refresh svg {width:20px;height:20px}
+.mix-actions [hidden],.desktop-home [hidden]{display:none!important}
+.home-links {display:flex;gap:14px;min-width:0;margin:0 0 26px}
+.home-links button,.interface-refresh .desktop-home .continue-card {
+  min-width:0;display:flex;align-items:center;text-align:left;gap:14px;
+  color:var(--sp-text-primary);background:var(--sp-dark-800);border-radius:16px;
+  padding:10px 16px 10px 10px;box-shadow:inset 0 0 0 1px color-mix(in srgb,currentColor 6%,transparent);
+}
+.home-links button {flex:1}
+.home-links button>span:nth-child(2) {min-width:0}
+.home-links :is(b,small) {display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.home-links b {font-weight:650;font-size:15px}
+.home-links small {font-size:13px;color:var(--sp-text-secondary);margin-top:4px}
+.home-links button>:last-child {margin-left:auto;flex:none;color:var(--sp-text-secondary)}
+.home-links svg {fill:currentColor;width:21px;height:21px}
+.home-links .home-thumb,.desktop-home .continue-cover {
+  width:56px;height:56px;flex:none;display:grid;place-items:center;overflow:hidden;border-radius:11px;
+  background:linear-gradient(135deg,#673eda,#eb89af);color:white;
+}
+.home-links .home-folder .home-thumb {background:var(--sp-dark-700);color:var(--sp-green)}
+.home-links .home-thumb svg {width:26px;height:26px}
+.interface-refresh .desktop-home .continue-card {margin:0 0 24px;min-height:0}
+.desktop-home .continue-info {display:grid;grid-template-columns:minmax(0,1fr) minmax(100px,35%);gap:3px 20px;align-items:center}
+.desktop-home .continue-info h2 {font-size:16px;margin:0;grid-area:2/1}
+.desktop-home .continue-info p {font-size:13px;grid-area:3/1;margin:0}
+.desktop-home .continue-info progress {grid-area:2/2;margin:0;width:100%}
+.desktop-home .resume-time {grid-area:3/2;text-align:right}
+.desktop-home .continue-play {width:40px;height:40px;flex:none}
+.interface-refresh .desktop-home .shelf-cards {grid-auto-columns:clamp(138px,14vw,218px);gap:16px}
+.desktop-home .shelf-art {border-radius:14px;overflow:hidden}
+.desktop-home .home-shelf {min-width:0}
+.desktop-home .home-links button:hover {background:var(--sp-dark-700)}
+.desktop-home .mix-actions button:hover,.desktop-home .home-links button:hover {transform:translateY(-2px)}
+.desktop-home .mix-actions button:active,.desktop-home .home-links button:active {transform:scale(.97)}
+@media(prefers-reduced-motion:no-preference){
+ .desktop-home .mix-actions button,.desktop-home .home-links button {transition:transform .18s ease-out,background-color .2s}
+ .mix-glints {animation:mix-light 4s ease-in-out alternate infinite}
+ .mix-glints::before {animation:mix-star 12s ease-in-out infinite}
+ .mix-glints::after {animation:mix-water 3s ease-in-out alternate infinite}
+ .desktop-home .mix-info,.desktop-home .home-links,.desktop-home .home-shelf {animation:mix-enter .45s cubic-bezier(.22,.74,.24,1) backwards}
+ .desktop-home .home-links {animation-delay:.06s}
+ .desktop-home .home-shelf {animation-delay:.12s}
+}
+@keyframes mix-light {from{opacity:.35}to{opacity:1}}
+@keyframes mix-water {from{transform:scaleX(.65)}to{transform:scaleX(1.35) translateX(4px)}}
+@keyframes mix-star {0%,15%,100%{opacity:0}4%{opacity:.9}0%{transform:translate(95px,-38px) rotate(-22deg)}15%,100%{transform:translate(-170px,68px) rotate(-22deg)}}
+@keyframes mix-enter {from{opacity:0;transform:translateY(10px)}}
+
+.desktop-home .mix-info .mix-welcome {white-space:normal;line-height:1.45}
+.mix-actions .mix-create {font-size:14px;background:#ffffff1a;color:white;padding:0 18px}
+@container(max-width:890px){
+ .home-links {gap:10px}
+ .home-links button {gap:9px;padding:10px}
+ .home-links b {font-size:14px}
+ .home-links small {font-size:12px}
+ .home-links .home-thumb {width:44px;height:44px}
+ .home-links button>svg {display:none}
+}
+@container(max-width:680px){
+ .home-links {flex-wrap:wrap}
+ .home-links button {flex-basis:190px}
+ .desktop-home .mix-info {max-width:70%}
+ .desktop-home .mix-info h1 {font-size:38px}
+ .desktop-home .mix-actions {flex-wrap:wrap}
+ .desktop-home .mix-actions button {height:40px;font-size:13px}
+ .desktop-home .mix-actions .mix-refresh {width:40px}
+ .desktop-home .continue-info {grid-template-columns:minmax(0,1fr)}
+ .desktop-home .continue-info :is(progress,small) {display:none}
+}
+@media(prefers-reduced-motion:reduce){
+ .desktop-home .mix-actions button:hover,.desktop-home .home-links button:hover {transform:none}
+}
+.desktop-home .home-links button {justify-content:flex-start}
+.desktop-home .shelf-heading {align-items:center}
+.desktop-home .shelf-more {margin-left:auto}
+.shelf-navigation {display:flex;gap:6px}
+.shelf-navigation button {width:30px;height:30px;background:var(--sp-dark-700);color:var(--sp-text-primary);display:grid;place-items:center;border-radius:50%}
+.shelf-navigation button:disabled {opacity:.38;cursor:default}
+.shelf-navigation button:enabled:hover {color:var(--sp-green)}
+.shelf-navigation svg {width:16px;height:16px}
+.shelf-navigation button:first-child svg {transform:rotate(180deg)}
+:root[data-theme$="-light"] .desktop-home .mix-hero {border-radius:0 0 18px 18px;margin-bottom:18px}
+:root[data-theme$="-light"] .mix-hero::after {background:linear-gradient(transparent 75%,color-mix(in srgb,var(--scene-ink) 44%,transparent))}
+
+/* Do not fade shelves back to zero when restored tracks arrive. */
+.home-refresh .desktop-home :is(.mix-info,.home-links,.home-shelf) { animation:none }

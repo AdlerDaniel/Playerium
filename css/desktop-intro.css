@@ -1,0 +1,127 @@
+html.starting,html.starting body {background:#191620}
+html.starting #app {visibility:hidden}
+#desktop-intro {
+  --disc: clamp(124px, min(29vh, 32vw), 266px);
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  outline: none;
+  border-radius: 0;
+  overflow: hidden;
+  color: var(--sp-text-primary);
+  background: radial-gradient(ellipse at 50% 43%, var(--sp-dark-700), var(--sp-dark-900) 48%, var(--sp-black) 88%);
+  font-family: Inter, "Segoe UI", sans-serif;
+  text-align: center;
+  transition: opacity 360ms 65ms ease-in-out;
+  user-select: none;
+}
+#desktop-intro[open] { display: grid; place-items: center; }
+#desktop-intro.intro-framed {z-index:2147483643;-webkit-app-region:no-drag}
+#desktop-intro::backdrop { background: transparent; }
+#desktop-intro::before {
+  content: "";
+  position: absolute;
+  inset: 0 150px auto 0;
+  height: 42px;
+  -webkit-app-region: drag;
+}
+#desktop-intro.intro-ready { opacity: 0; }
+#desktop-intro .intro-shell { width: 100%; padding-bottom: 3vh; }
+#desktop-intro .intro-art {
+  display: grid;
+  place-items: center;
+  position: relative;
+  isolation: isolate;
+  margin-bottom: clamp(22px, 4vh, 38px);
+}
+#desktop-intro .intro-wave {
+  position: absolute;
+  width: 100%;
+  height: calc(1.36 * var(--disc));
+  fill: none;
+  stroke: url(#intro-spectrum);
+  stroke-width: 1.2;
+  overflow: visible;
+}
+#desktop-intro .intro-wave g {
+  transform-origin: center;
+  animation: intro-sound 4s ease-in-out infinite alternate;
+}
+#desktop-intro .intro-wave g + g { animation-delay: -3s; opacity: .55; }
+#desktop-intro .intro-disc {
+  position: relative;
+  width: var(--disc);
+  height: var(--disc);
+  border-radius: 50%;
+  background: #100d0f;
+  box-shadow: 0 0 0 1px var(--sp-dark-400), 0 16px 44px #090508b3, 0 0 90px 8px var(--sp-dark-600);
+}
+#desktop-intro .intro-vinyl {
+  position: absolute;
+  inset: 1.4%;
+  border-radius: 50%;
+  background:
+    repeating-radial-gradient(circle, #0006 0 1px, transparent 1.3px 2.6px, #fff1 2.8px 3px),
+    conic-gradient(from 14deg, #100e10, #393235 12%, #171416 19%, #0b090a 31%,
+      #4d3934 40%, #171419 47%, #0c0b0d 58%, #292426 68%, #161319 76%,
+      #70574b 87%, #2c2324 91%, #100e10);
+  box-shadow: inset 0 0 0 1px #ffffff18, inset 0 0 0 5px #100d0f70;
+  animation: intro-spin 9s linear infinite;
+}
+#desktop-intro .intro-label {
+  position: absolute;
+  inset: 27%;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: linear-gradient(140deg, var(--sp-green-hover), var(--sp-green) 68%, var(--sp-green-hover));
+  box-shadow: 0 0 0 5px #100e10, 0 0 0 6px #ffffff27, inset 0 0 0 2px #ffffff52;
+}
+#desktop-intro .intro-label svg { width: 86%; height: 86%; fill: var(--sp-on-accent); }
+#intro-name {
+  font-size: clamp(26px, min(4.8vh, 6.5vw), 44px);
+  font-weight: 680;
+  line-height: 1.16;
+  letter-spacing: -.032em;
+}
+#intro-stage { margin-top: 12px; color: var(--sp-text-secondary); font-size: 14px; line-height: 1.5; }
+#desktop-intro button:not([hidden]) {
+  display: inline-block;
+  border: 1px solid var(--sp-dark-400);
+  color: var(--sp-green);
+  background: var(--sp-dark-800);
+  margin-top: 20px;
+  padding: 10px 18px;
+  border-radius: 22px;
+  cursor: pointer;
+}
+#desktop-intro.intro-failed * { animation: none; }
+@keyframes intro-spin { to { transform: rotate(1turn); } }
+@keyframes intro-sound {
+  from { transform: scaleY(.52) scaleX(1.04); opacity: .54; }
+  to { transform: scaleY(1) scaleX(1); opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  #desktop-intro, #desktop-intro .intro-vinyl, #desktop-intro .intro-wave g { animation: none; transition: none; }
+}
+
+@media (prefers-reduced-motion:no-preference) {
+  #desktop-intro.intro-ready .intro-shell {animation:disc-away 440ms cubic-bezier(.5,0,.28,1) both}
+  #desktop-intro.intro-ready .intro-wave {animation:ribbon-away 380ms ease-in both}
+}
+@keyframes disc-away {
+  0% {transform:scale(1)}
+  25% {transform:scale(1.035)}
+  100% {transform:translateY(-2vh) scale(.78);opacity:0}
+}
+@keyframes ribbon-away {to {transform:scale(1.18,.14);opacity:0}}
+@media(max-width:768px) {
+  #desktop-intro {--disc:38vw;--disc:clamp(118px,38vw,180px)}
+  #desktop-intro .intro-wave {width:152%}
+}
