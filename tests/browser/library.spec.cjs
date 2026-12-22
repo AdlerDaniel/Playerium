@@ -107,7 +107,7 @@ test('mobile controls open player and queue after import; equalizer is absent',a
   await expect(page.locator('#rightPanelContent')).toBeVisible();
   await expect(page.locator('#rightPanelContent')).toContainText('Сейчас играет');
   await page.locator('#btnCloseRightPanel').click();
-  await page.locator('#mobileMiniTitle').click();
+  await expect(page.locator('#mobileFullscreenPlayer')).toHaveClass(/active/);
   await expect(page.locator('#btnMobileFsEq')).toHaveCount(0);await page.locator('#btnMobileFsClose').click();await page.evaluate(()=>window.playerApp.ui.navigateTo({type:'settings'}));
   await expect(page.locator('#settingsEqToggle,#btnMobileFsEq')).toHaveCount(0);await expect(page.locator('[data-normalization-check]')).toHaveCount(0);
   expect(errors).toEqual([]);
@@ -143,7 +143,7 @@ for (const mobile of [false, true]) {
       {name:'Artist - First.wav',mimeType:'audio/wav',buffer:wav(60)},
       {name:'Other - Second.wav',mimeType:'audio/wav',buffer:wav(60)}
     ]);
-    if(mobile)await expect(page.locator('.mobile-lib-sub').first()).toHaveText('2 треков');
+    if(mobile)await expect(page.locator('.mobile-lib-sub').first()).toHaveText('2\u00a0трека');
     else await expect(page.locator('.home-shelf').first().locator('.shelf-title')).toHaveCount(2);
     const id=await page.evaluate(async()=>{
       const app=window.playerApp, pl=await app.library.createPlaylist('Test playlist');

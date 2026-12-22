@@ -33,7 +33,7 @@ for(const android of [false,true])test(`search, save, metadata persistence and d
     if(android)window.AndroidBridge={musicRequest:(id,operation,json)=>{request(operation,JSON.parse(json)).then(data=>window.onMusicResponse({id,data}));},getPlaybackState:()=> '{}',setPlaybackQueue:()=>{},rescanFolder:()=>{}};
     else window.electronAPI={musicRequest:request,getMetadata:async()=>metadata,onFolderUpdated:()=>{},watchFolder:async()=>[],getAudioSource:async()=>''};
   },android);
-  await page.goto('/');await page.waitForFunction(()=>window.playerApp?.ui.history.length);
+  await page.goto('/');await page.waitForFunction(()=>window.playerApp?.ui.history.length&&!document.querySelector('#desktop-intro'));
   if(android){await page.locator('#mobileNavSearch').click();await page.locator('.mobile-search-input').fill('KLER Повільне диско');}
   else await page.locator('#mainSearchInput').fill('KLER Повільне диско');
   const results=page.locator('.song-search-results');await expect(results.locator('.track-row')).toHaveCount(1);
@@ -74,7 +74,7 @@ for(const android of [false,true])test(`Muzend merges with catalog metadata and 
     if(android)window.AndroidBridge={musicRequest:(id,op,json)=>request(op,JSON.parse(json)).then(data=>window.onMusicResponse({id,data}),error=>window.onMusicResponse({id,error:error.message})),getPlaybackState:()=>'{}',setPlaybackQueue:()=>{}};
     else window.electronAPI={musicRequest:request,getMetadata:async()=>({}),onFolderUpdated:()=>{}};
   },android);
-  await page.goto('/');await page.waitForFunction(()=>window.playerApp?.ui.history.length);
+  await page.goto('/');await page.waitForFunction(()=>window.playerApp?.ui.history.length&&!document.querySelector('#desktop-intro'));
   if(android){await page.setViewportSize({width:390,height:844});await page.locator('#mobileNavSearch').click();await page.locator('.mobile-search-input').fill('Дорофеева 747');}
   else await page.locator('#mainSearchInput').fill('Дорофеева 747');
   const rows=page.locator('.song-search-results .track-row');await expect(rows).toHaveCount(1);

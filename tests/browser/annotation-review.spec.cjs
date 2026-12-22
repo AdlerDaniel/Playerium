@@ -47,7 +47,7 @@ test('removed settings stay fixed with old preferences; titles are inside cards 
 });
 test('search starts with a single field and microphone; browser speech fills a working search and cancels on navigation',async({page},info)=>{
  await ready(page);await page.evaluate(()=>{window.SpeechRecognition=class{constructor(){window.speech=this;}start(){window.speechStarts=(window.speechStarts||0)+1;}abort(){window.speechAborts=(window.speechAborts||0)+1;}};window.playerApp.ui.navigateTo({type:'search'});});
- await expect(page.locator('.mobile-search-view h1,.mobile-search-categories,.search-recent,.search-back')).toHaveCount(0);await expect(page.locator('.mobile-search-clear')).toBeHidden();
+ await expect(page.locator('.mobile-search-categories,.search-recent,.search-back')).toHaveCount(0);await expect(page.locator('.mobile-search-view .discover h1')).toHaveText('Поиск');await expect(page.locator('.mobile-search-clear')).toBeHidden();
  await expect(page.getByRole('button',{name:'Голосовой поиск',exact:true})).toBeVisible();
  expect(await page.evaluate(()=>window.speechStarts||0)).toBe(0);await page.screenshot({path:info.outputPath('review-search.png')});
  await page.getByRole('button',{name:'Голосовой поиск',exact:true}).click();await expect(page.getByRole('button',{name:'Остановить голосовой поиск'})).toHaveAttribute('aria-pressed','true');

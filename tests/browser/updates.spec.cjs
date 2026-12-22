@@ -17,7 +17,7 @@ for(const android of [false,true])test(`one update button uses the native ${andr
   },android);
   await page.route('https://api.github.com/repos/AdlerDaniel/Playerium/releases/latest',route=>route.fulfill({json:{tag_name:'v9.0.0',body:'## Changes\n- Исправлено обновление\n- Улучшено воспроизведение\n\nПроверено: тесты\n**Full Changelog**: https://github.com/example',assets:[]}}));
   await page.goto('/');await page.waitForFunction(()=>window.playerApp?.library.db);
-  await page.locator('#btnOpenSettings').click();
+  await page.locator(android?'#btnMobileProfile':'#btnOpenSettings').click();
   await page.locator('#btnCheckUpdatesManual').click();
   const modal=page.locator('#modalUpdateAvailable');await expect(modal).toBeVisible();
   await expect(modal.getByRole('button')).toHaveText(['Игнорировать','Обновить']);

@@ -20,6 +20,11 @@ export function installAlbumArtGenerator(ui){
    host.classList.toggle('art-generating',!!value);
    host.setAttribute('aria-busy',String(!!value));
    host.dataset.generationNote=note||'Обложка генерируется…';
+   if(playlist.special==='added'&&host.getAttribute('role')==='button'){
+    host.title=value?'Обложка генерируется':'Сгенерировать другую обложку';
+    host.setAttribute('aria-label',host.title);
+    host.setAttribute('aria-disabled',String(!!value));
+   }
   }
  };
  const request=async(path,options={})=>{const r=await fetch(API+path,{...options,headers,signal:AbortSignal.timeout(45000)});if(!r.ok){const error=Error('Cover service '+r.status);error.status=r.status;const seconds=Number(r.headers.get('retry-after'));if(seconds>0)error.retryAfter=Math.min(seconds*1000,600000);throw error;}return r.json();};
