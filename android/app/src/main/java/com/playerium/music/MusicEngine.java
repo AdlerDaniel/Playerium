@@ -303,7 +303,7 @@ final class MusicEngine {
         return new JSONObject().put("id",new URL(page).getPath().substring(7)).put("title",parts[1]).put("artist",parts[0]).put("url",value).put("ext","mp3").put("extractor","generic").put("webpage_url",page);
     }
     // Keep the bridge messages small. Only verified staging files get a token.
-    private final Map<String,File> previews=new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String,File> previews=new ConcurrentHashMap<>();
     private JSONObject previewChunk(JSONObject payload)throws Exception{
         String token=payload.getString("token");
         File file=previews.get(token);

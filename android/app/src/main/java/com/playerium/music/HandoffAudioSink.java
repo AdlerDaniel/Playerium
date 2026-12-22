@@ -5,6 +5,7 @@ import androidx.media3.exoplayer.audio.ForwardingAudioSink;
 
 // ExoPlayer normally posts this signal onto the UI thread. The peer can stop
 // as soon as the output clock advances, even during heavy notification work.
+@androidx.annotation.OptIn(markerClass = androidx.media3.common.util.UnstableApi.class)
 final class HandoffAudioSink extends ForwardingAudioSink {
     interface Started { void accept(long startMs); }
     private final Started started;
