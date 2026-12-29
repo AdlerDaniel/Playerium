@@ -79,7 +79,15 @@ impl App {
                 continue;
             }
             let m = e.metadata()?;
-            files.push(json!({"name":e.file_name().to_string_lossy(),"size":m.len(),"lastModified":m.modified()?.duration_since(std::time::UNIX_EPOCH)?.as_millis(),"fullPath":display_path(e.path())}));
+            let modified = m.modified()?.duration_since(std::time::UNIX_EPOCH)?.as_millis();
+            let created = m
+                .created()
+                .ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|d| d.as_millis())
+                .filter(|&ms| ms > 0)
+                .unwrap_or(modified);
+            files.push(json!({"name":e.file_name().to_string_lossy(),"size":m.len(),"lastModified":modified,"dateCreated":created,"fullPath":display_path(e.path())}));
         }
         Ok(json!(files))
     }
@@ -123,6 +131,12 @@ impl App {
             "mixer" => mixer::update(&self.web),
             "stream" => self.streams.url(path()?),
             "hash" => self.lan.register(path()?),
+            "register" => {
+                let h = a["hash"].as_str().ok_or("hash")?;
+                let size = a["size"].as_u64().ok_or("size")?;
+                let ok = self.lan.register_cached(h, path()?, size)?;
+                Ok(json!(ok))
+            }
             "stage" => {
                 let bytes = B64.decode(a["data"].as_str().ok_or("data")?)?;
                 let p = self.lan.root.join(format!("{}.cache", lan::digest(&bytes)));

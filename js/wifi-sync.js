@@ -46,15 +46,27 @@ export function recordListening(track){
 export class WifiSync{
  constructor(app,call=native,phone=!!window.PlayeriumWifi){
   this.app=app;this.lib=app.library;this.call=call;this.phone=phone;
-  this.cache=new Map();this.byHash=new Map();this.need={};this.sent=new Map();
-  this.options={auto:true,mode:'both',selected:[],history:true,resume:true,appearance:true,playlists:true,covers:true,...readPreference('wifi',{})};
+  this.cache=new Map();this.byHash=new Map();this.need={};this.sent=new Map();this.hashCache={};this.hashCacheDirty=false;
+  this.localSkipped=[];this.lastRemoteTracks=null;this.lastRemoteMode=null;this.receiveErrors=new Map();
+  this.options={auto:true,mode:'both',selected:[],history:true,resume:true,appearance:true,playlists:true,covers:true};
  }
  async init(){
-  this.db=(await this.lib.getFromStore('settings','lan-v1'))?.value||{id:crypto.randomUUID(),versions:{},known:{},hidden:{},deleted:{}};
+  this.db=(await this.lib.getFromStore('settings','lan-v1'))?.value||{id:crypto.randomUUID(),versions:{},known:{},hidden:{},deleted:{},hiddenLists:{}};
+  this.db.hiddenLists??={};
+  this.hashCache=(await this.lib.getFromStore('settings','lan-hash-cache-v1'))?.value||{};
   this.ready=true;
  }
- save(){return this.lib.putInStore('settings',{key:'lan-v1',value:this.db});}
- set(patch){Object.assign(this.options,patch);writePreference('wifi',this.options);if(!this.options.auto)this.call('pause').catch(()=>{});else this.tick();}
+ async save(){
+  await this.lib.putInStore('settings',{key:'lan-v1',value:this.db});
+  if(this.hashCacheDirty){
+   this.hashCacheDirty=false;
+   await this.lib.putInStore('settings',{key:'lan-hash-cache-v1',value:this.hashCache}).catch(()=>{});
+  }
+ }
+ wakePeers(){
+  if(!this.remote?.peers?.size)return;
+  for(const peer of this.remote.peers.keys())this.remote.send(peer,{type:'syncNow'}).catch(()=>{});
+ }
  // Existing metadata is older than explicit edits. Track field clocks are independent.
  version(key,value,initial=0){
   const old=this.db.versions[key];
@@ -68,7 +80,17 @@ export class WifiSync{
   let obj=this.cache.get(t.id);
   if(!obj||obj.stamp!==stamp){
    const path=t.filePath||t.nativeUri;
-   const f=path?await this.call('hash',{path,size:t.fileSize}):await this.call('stage',{data:await encode(await this.lib.getAudioFile(t))});
+   let f=null;
+   const saved=path&&this.hashCache?.[t.id];
+   if(saved&&saved.stamp===stamp&&valid(saved.hash)&&Number(saved.size)===Number(t.fileSize)){
+    try{
+     if(await this.call('register',{hash:saved.hash,path,size:saved.size}))f={hash:saved.hash,size:saved.size};
+    }catch{}
+   }
+   if(!f){
+    f=path?await this.call('hash',{path,size:t.fileSize}):await this.call('stage',{data:await encode(await this.lib.getAudioFile(t))});
+    if(path&&valid(f?.hash)){this.hashCache[t.id]={stamp,hash:f.hash,size:f.size};this.hashCacheDirty=true;}
+   }
    obj={...f,stamp};this.cache.set(t.id,obj);
   }
   return obj;
@@ -93,11 +115,15 @@ export class WifiSync{
    images[key]=this.version(key,{...cached.ref,mime:match[1],type},at);
   };
   if(this.options.playlists)for(const p of this.lib.getPlaylists()){
+   if(p.isFolderPlaylist)continue;
    if(!selected||this.options.selected.includes(p.id))await add('art:'+p.id,p.coverUrl,p.coverType,p.updatedAt||1);
   }
   for(const entry of records){
-   if(entry.key.startsWith('portrait:'))await add(entry.key,entry.value,'portrait',entry.updatedAt||1);
-   if(['added-artwork','liked-artwork'].includes(entry.key))await add(entry.key,entry.value?.coverUrl,entry.value?.coverType,entry.value?.updatedAt||1);
+   if(!entry||typeof entry.key!=='string')continue;
+   try{
+    if(entry.key.startsWith('portrait:'))await add(entry.key,entry.value,'portrait',entry.updatedAt||1);
+    if(['added-artwork','liked-artwork'].includes(entry.key))await add(entry.key,entry.value?.coverUrl,entry.value?.coverType,entry.value?.updatedAt||1);
+   }catch{}
   }
   return images;
  }
@@ -134,18 +160,31 @@ export class WifiSync{
   const o=this.options,lib=this.lib,ids=new Map(),tracks={},lists={},prefs={},db=this.db;
   const selected=o.mode==='selected'?new Set(o.selected.flatMap(id=>lib.getPlaylistById(id)?.trackIds||[])):null;
   this.byHash.clear();this.sent.clear();
+  this.localSkipped=[];
   const rows=lib.getTracks();
   const live=new Set(rows.map(t=>t.id));
   for(const [id,h] of Object.entries(db.known))if(!live.has(id)){
    db.hidden[h]=Date.now();delete db.known[id];
   }
-  const records=await lib.getAllFromStore('settings');
+  for(const id of Object.keys(this.hashCache||{}))if(!live.has(id)){
+   delete this.hashCache[id];this.hashCacheDirty=true;
+  }
+  const records=(await lib.getAllFromStore('settings')).filter(s=>s&&typeof s.key==='string');
   const lyrics=new Map(records.filter(s=>s.key.startsWith('lyrics:')&&s.value?.data).map(s=>[s.key.slice(7),s.value]));
   this.lyrics=lyrics;
+  const skipLocal=(t,reason,kind)=>{
+   this.localSkipped.push({hash:null,title:t.title||'',artist:t.artist||'',fileName:t.fileName||'',size:Number(t.fileSize)||0,reason,kind});
+  };
   for(const t of rows){
-   if(t.unavailable||!supported(ext(t)))continue;
-   let file;try{file=await this.file(t);}catch{continue;}
-   const {hash:h,size}=file;if(!valid(h)||!size)continue;
+   if(t.unavailable){skipLocal(t,'Файл недоступен на этом устройстве','local-unavailable');continue;}
+   const format=ext(t);
+   if(!supported(format)){skipLocal(t,`Неподдерживаемый формат (${format||'без расширения'})`,'local-format');continue;}
+   let file;try{file=await this.file(t);}catch(err){skipLocal(t,err?.message?`Не удалось прочитать файл (${err.message})`:'Не удалось прочитать файл','local-error');continue;}
+   const {hash:h,size}=file;if(!valid(h)||!size){skipLocal(t,'Некорректный или пустой файл','local-error');continue;}
+   if(this.byHash.has(h)){
+    skipLocal(t,'Дубликат файла другого трека в медиатеке','local-duplicate');
+    ids.set(t.id,h);db.known[t.id]=h;continue;
+   }
    ids.set(t.id,h);this.byHash.set(h,t);db.known[t.id]=h;delete db.hidden[h];delete db.deleted[h];
    if(selected&&!selected.has(t.id))continue;
    const {coverBlob,...edits}=t.userEdits||{};
@@ -159,22 +198,35 @@ export class WifiSync{
    const lyric=lyrics.get(lyricsKey(t));if(lyric)row.lyrics=lyric;
    this.sent.set(h,size);
    if(o.covers&&t.pictureBlob?.size&&t.pictureBlob.size<=4194304){
-    if(file.blob!==t.pictureBlob){file.cover=await this.call('stage',{data:await encode(t.pictureBlob)});file.blob=t.pictureBlob;}
-    row.cover=this.version('cover:'+h,file.cover,coverBlob?2:1);
-    row.cover.manual=!!coverBlob;
-    row.cover.mime=t.pictureBlob.type;
-    if(coverBlob&&t.editClocks?.coverBlob)Object.assign(row.cover,t.editClocks.coverBlob);
-    this.sent.set(file.cover.hash,file.cover.size);
+    try{
+     if(file.blob!==t.pictureBlob){file.cover=await this.call('stage',{data:await encode(t.pictureBlob)});file.blob=t.pictureBlob;}
+     row.cover=this.version('cover:'+h,file.cover,coverBlob?2:1);
+     row.cover.manual=!!coverBlob;
+     row.cover.mime=t.pictureBlob.type;
+     if(coverBlob&&t.editClocks?.coverBlob)Object.assign(row.cover,t.editClocks.coverBlob);
+     this.sent.set(file.cover.hash,file.cover.size);
+    }catch{}
    }
    tracks[h]=row;
   }
-  if(o.playlists)for(const p of lib.getPlaylists()){
-   if(selected&&!o.selected.includes(p.id))continue;
-   // Do not advertise incomplete playlists while storage is temporarily unavailable.
-   if(p.trackIds.some(id=>!ids.has(id)))continue;
-   const value={name:p.name,description:p.description||'',tracks:[...new Set(p.trackIds.map(id=>ids.get(id)))],createdAt:p.createdAt};
+  if(o.playlists){
+   for(const key of Object.keys(db.versions)){
+    if(!key.startsWith('list:'))continue;
+    const id=key.slice(5);
+    if(!lib.getPlaylistById(id)&&!db.hiddenLists[id]){
+     db.hiddenLists[id]={at:Math.max(Date.now(),(db.versions[key]?.at||0)+1),by:db.id};
+    }
+   }
+   for(const p of lib.getPlaylists()){
+    if(p.isFolderPlaylist)continue;
+    delete db.hiddenLists[p.id];
+    if(selected&&!o.selected.includes(p.id))continue;
+    // Do not advertise incomplete playlists while storage is temporarily unavailable.
+    if(p.trackIds.some(id=>!ids.has(id)))continue;
+    const value={name:p.name,description:p.description||'',tracks:[...new Set(p.trackIds.map(id=>ids.get(id)))],createdAt:p.createdAt};
 
-   lists[p.id]=this.version('list:'+p.id,value,p.updatedAt||p.createdAt||0);
+    lists[p.id]=this.version('list:'+p.id,value,p.updatedAt||p.createdAt||0);
+   }
   }
   if(o.appearance)for(const k of settings){
    const v=localStorage.getItem(k);if(v!==null||db.versions[k])prefs[k]=this.version(k,v,this.phone?0:1);
@@ -194,13 +246,17 @@ export class WifiSync{
  async receive(ref,cover=false){
   if(!valid(ref?.hash)||!Number.isSafeInteger(ref.size)||ref.size<=0||(cover?ref.size>4194304:!supported(ref.ext)))return null;
   const result=await this.call('receive',{hash:ref.hash,size:ref.size,ext:ref.ext,cover});
-  if(!result)this.need[ref.hash]=ref.size;
+  if(result)delete this.need[ref.hash];
+  else this.need[ref.hash]=ref.size;
   return result;
  }
  async merge(remote){
   if(remote?.v!==1||!remote.tracks)return;
   const o=this.options,lib=this.lib,db=this.db;
   const sendOnly=this.phone?'phone':'pc',receiveOnly=this.phone?'pc':'phone';
+  this.lastRemoteMode=remote.mode;
+  if(this.phone||!this.lastRemoteTracks)this.lastRemoteTracks={...remote.tracks};
+  else Object.assign(this.lastRemoteTracks,remote.tracks);
   if(o.mode===sendOnly||remote.mode===receiveOnly)return;
   const chosen=o.mode==='selected'?new Set(o.selected.flatMap(id=>remote.lists?.[id]?.value?.tracks||[])):null;
   let changed=false,metadataChanged=false;
@@ -221,17 +277,31 @@ export class WifiSync{
   // Existing library edits should not wait behind new audio files.
   const entries=Object.entries(remote.tracks);
   entries.sort(([a],[b])=>Number(this.byHash.has(b))-Number(this.byHash.has(a)));
+  const prefetched=new Map();
+  if(this.phone){
+   const missing=entries.filter(([h,r])=>valid(h)&&r?.hash===h&&!db.hidden[h]&&!(chosen&&!chosen.has(h))&&!this.byHash.has(h));
+   if(missing.length>1){
+    let cursor=0;
+    const worker=async()=>{
+     while(cursor<missing.length){
+      const [h,r]=missing[cursor++];
+      try{const p=await this.receive(r);prefetched.set(h,p||null);if(p)this.receiveErrors.delete(h);}catch(err){this.receiveErrors.set(h,err?.message||'Ошибка загрузки');prefetched.set(h,null);}
+     }
+    };
+    await Promise.all(Array.from({length:Math.min(3,missing.length)},worker));
+   }
+  }
   for(const [h,r] of entries){
    if(!valid(h)||r?.hash!==h||db.hidden[h]||chosen&&!chosen.has(h))continue;
    let t=this.byHash.get(h),dirty=false;
    if(!t){
-    let path;
-    try{path=await this.receive(r);}catch{continue;}
+    let path=prefetched.get(h);
+    if(path===undefined){try{path=await this.receive(r);if(path)this.receiveErrors.delete(h);}catch(err){this.receiveErrors.set(h,err?.message||'Ошибка загрузки');continue;}}
     if(!path)continue;
     t={id:'trk_'+crypto.randomUUID(),filePath:this.phone?null:path,nativeUri:this.phone?path:null,sourceKey:path,folderName:'Wi-Fi',folderSource:'wifi',fileSize:r.size,fileName:text(r.fileName).split(/[\\/]/).pop(),dateAdded:Number(r.dateAdded)||Date.now(),metadataVersion:3,metadataImported:true,liked:false,
      title:text(r.title),artist:text(r.artist),album:text(r.album),genre:text(r.genre),duration:Number(r.duration)||0,year:r.year,trackNo:r.trackNo,trackVolume:r.trackVolume,embeddedLyrics:text(r.embeddedLyrics),embeddedSyncedLyrics:text(r.embeddedSyncedLyrics)};
     dirty=true;
-   }
+   }else{delete this.need[h];}
    const like='like:'+h,edit='edit:'+h,cover='cover:'+h;
    if(newer(r.liked,db.versions[like])){t.liked=r.liked.value===true;this.adopt(like,r.liked);dirty=true;}
    const manual=r.cover?.manual===true||(r.cover?.manual===undefined&&r.cover?.at===2);
@@ -281,9 +351,9 @@ export class WifiSync{
    }
   }
   if(o.playlists)for(const [id,item] of Object.entries(remote.lists||{})){
-   if(!/^pl_[\w-]{1,120}$/.test(id)||chosen&&!o.selected.includes(id)||!newer(item,db.versions['list:'+id]))continue;
+   if(!/^pl_[\w-]{1,120}$/.test(id)||id.startsWith('pl_fld_')||chosen&&!o.selected.includes(id)||!newer(item,db.versions['list:'+id]))continue;
    const p=item.value,old=lib.getPlaylistById(id);
-   if(old?.isFolderPlaylist||!Array.isArray(p?.tracks)||p.tracks.some(h=>!this.byHash.has(h)))continue;
+   if(old?.isFolderPlaylist||p?.isFolderPlaylist||typeof p?.description==='string'&&p.description.startsWith('Авто-плейлист папки:')||db.hiddenLists?.[id]&&!newer(item,db.hiddenLists[id])||!Array.isArray(p?.tracks)||p.tracks.some(h=>!this.byHash.has(h)))continue;
    const record={...old,id,name:text(p.name),description:text(p.description),createdAt:p.createdAt,updatedAt:item.at,trackIds:[...new Set(p.tracks.map(h=>this.byHash.get(h).id))]};
    if(o.covers&&/^data:image\/(jpeg|png|webp);base64,/.test(p.coverUrl)){record.coverUrl=p.coverUrl;record.coverType=p.coverType;}
    await lib.putInStore('playlists',record);lib.playlists.set(id,record);this.adopt('list:'+id,item);changed=true;
@@ -308,34 +378,96 @@ export class WifiSync{
   if(changed){this.app.ui.renderSidebar();if(!document.querySelector('.wifi-settings.settings-section')&&(metadataChanged||!this.app.player.isPlaying))this.app.ui.refreshCurrentView({background:true});}
  }
  async tick(manual=false){
-  if(!this.ready||this.busy||!manual&&!this.options.auto||this.lib.importing)return;
-  this.busy=true;
+  if(!this.ready||this.busy||!manual&&!this.options.auto)return;
+  if(this.lib.importing){this.scheduleEdit(500);return;}
+  this.busy=true;this.transferring=true;
   try{
    if(!(await this.call('status')).length)return;
    const state=this.state=await this.snapshot();
+   const stateSig=stable({tracks:state.tracks,lists:state.lists,prefs:state.prefs,images:state.images,resume:state.resume,deleted:state.deleted});
+   const prevStateSig=this.lastSentSig;
+   this.lastSentSig=stateSig;
+   const prevNeedSig=stable(this.need);
    const answer=await this.call('exchange',{state,need:this.need});
-   this.need={};
+   let pushedCount=0,pushError=null;
    if(this.phone){
     await this.merge(answer.state);
-    for(const [hash,size] of Object.entries(answer.need||{})){
-     if(!manual&&!this.options.auto)break;
-     if(this.sent.get(hash)===size)await this.call('push',{hash,size}).catch(()=>{});
+    const jobs=Object.entries(answer.need||{}).filter(([hash,size])=>this.sent.get(hash)===size);
+    if(jobs.length){
+     let cursor=0;
+     const worker=async()=>{
+      while(cursor<jobs.length&&(manual||this.options.auto)){
+       const [hash,size]=jobs[cursor++];
+       try{await this.call('push',{hash,size});pushedCount++;}
+       catch(err){pushError=err;console.warn('Wi-Fi push',err.message);}
+      }
+     };
+     await Promise.all(Array.from({length:Math.min(3,jobs.length)},worker));
     }
-   }else for(const other of answer)await this.merge(other);
-   this.lastError=null;
+    if(pushedCount>0||stateSig!==prevStateSig)this.wakePeers();
+    if(pushedCount>0)this.pendingEdit=true;
+   }else{
+    if(answer.length)this.lastRemoteTracks={};
+    for(const other of answer)await this.merge(other);
+    const nextNeedSig=stable(this.need);
+    if(nextNeedSig!==prevNeedSig){
+     await this.call('setNeed',{need:this.need}).catch(()=>{});
+     if(Object.keys(this.need).length)this.wakePeers();
+    }else if(stateSig!==prevStateSig){
+     this.wakePeers();
+    }
+   }
+   this.lastSyncAt=Date.now();
+   this.lastError=pushError;
   }catch(e){this.lastError=e;console.warn('Wi-Fi',e.message);}
-  finally{this.busy=false;if(this.pendingEdit)this.scheduleEdit();}
+  finally{this.busy=false;this.transferring=false;if(this.pendingEdit){this.pendingEdit=false;this.scheduleEdit(150);}}
+ }
+ getSkipped(){
+  const items=[...(this.localSkipped||[])];
+  const o=this.options,db=this.db||{};
+  const sendOnly=this.phone?'phone':'pc',receiveOnly=this.phone?'pc':'phone';
+  if(this.lastRemoteTracks&&o.mode!==sendOnly&&this.lastRemoteMode!==receiveOnly){
+   const chosen=o.mode==='selected'?new Set(o.selected.flatMap(id=>this.lib.getPlaylistById?.(id)?.trackIds||[])):null;
+   for(const [h,r] of Object.entries(this.lastRemoteTracks)){
+    if(!valid(h)||r?.hash!==h||this.byHash.has(h))continue;
+    const base={hash:h,title:text(r.title),artist:text(r.artist),fileName:text(r.fileName).split(/[\\/]/).pop(),size:Number(r.size)||0};
+    if(db.hidden?.[h])items.push({...base,reason:'Скрыт после удаления на этом устройстве',kind:'hidden'});
+    else if(chosen&&!chosen.has(h))items.push({...base,reason:'Не входит в выбранные плейлисты',kind:'filtered'});
+    else if(this.receiveErrors?.has(h))items.push({...base,reason:this.receiveErrors.get(h),kind:'error'});
+    else if(this.need?.[h])items.push({...base,reason:'Ожидает загрузки с другого устройства',kind:'pending'});
+    else items.push({...base,reason:'Ещё не получен',kind:'pending'});
+   }
+  }
+  const order={'hidden':0,'error':1,'local-unavailable':2,'local-format':3,'local-error':4,'local-duplicate':5,'pending':6,'filtered':7};
+  return items.sort((a,b)=>(order[a.kind]??9)-(order[b.kind]??9));
+ }
+ async restoreHidden(hash=null){
+  const hidden=this.db?.hidden;
+  if(!hidden)return 0;
+  const keys=hash?(hidden[hash]?[hash]:[]):Object.keys(hidden);
+  for(const k of keys){delete hidden[k];this.receiveErrors?.delete(k);}
+  if(keys.length){
+   await this.save();
+   this.wakePeers();
+   await this.tick(true);
+  }
+  return keys.length;
+ }
+ async retrySkipped(){
+  this.receiveErrors?.clear();
+  this.wakePeers();
+  await this.tick(true);
  }
  themeSelected(){
   const key='playerium_theme',value=localStorage.getItem(key);
   this.db.versions[key]={signature:stable(value),at:Math.max(Date.now(),(this.db.versions[key]?.at||0)+1),by:this.db.id};
   this.save().catch(console.warn);this.scheduleEdit();
  }
- scheduleEdit(){
+ scheduleEdit(delay=250){
   this.pendingEdit=true;
   clearTimeout(this.editTimer);
   if(this.busy)return;
-  this.editTimer=setTimeout(()=>{this.pendingEdit=false;this.tick();},250);
+  this.editTimer=setTimeout(()=>{this.pendingEdit=false;this.tick();},delay);
  }
 }
 export async function startWifi(app){
@@ -346,7 +478,7 @@ export async function startWifi(app){
  sync.lib.onManualTrackEdit=()=>sync.scheduleEdit();
  window.addEventListener('playerium-theme-selected',()=>sync.themeSelected());
  sync.remote=new WifiRemote(sync);sync.remote.start();installConnect(sync.remote);sync.tick();
- setInterval(()=>sync.tick(),sync.phone?15000:6500);
+ setInterval(()=>sync.tick(),sync.phone?5000:3000);
  document.addEventListener('visibilitychange',()=>{if(!document.hidden)sync.tick();});
 }
 export async function migrateRust(lib){

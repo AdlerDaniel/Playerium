@@ -14,6 +14,69 @@ export function renderWifi(parent){
   card.append(line);return line;
  }
  const status=document.createElement('div');status.setAttribute('role','status');
+ const syncInfo=document.createElement('p');syncInfo.className='settings-hint';syncInfo.setAttribute('aria-live','polite');
+ const formatSyncTime=at=>new Date(at).toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit',second:'2-digit'});
+ const skippedDetails=document.createElement('details');skippedDetails.className='wifi-skipped';skippedDetails.hidden=true;
+ const skippedSummary=document.createElement('summary');
+ const skippedActions=document.createElement('div');skippedActions.className='wifi-skipped-actions';
+ const skippedList=document.createElement('div');skippedList.className='wifi-skipped-list';
+ skippedDetails.append(skippedSummary,skippedActions,skippedList);
+ let previousSkipped='';
+ const formatSize=bytes=>bytes>0?`${(bytes/1048576).toFixed(1).replace('.',',')} МБ`:'';
+ const trackLabel=item=>{
+  const pair=[item.artist,item.title].filter(Boolean).join(' — ');
+  return pair||item.fileName||item.hash?.slice(0,8)||'Трек';
+ };
+ const updateSyncInfo=()=>{
+  if(sync.transferring)syncInfo.textContent='Синхронизация выполняется…';
+  else if(sync.lastError)syncInfo.textContent='Ошибка синхронизации: '+(sync.lastError.message||String(sync.lastError));
+  else if(sync.lastSyncAt)syncInfo.textContent='Последняя синхронизация: '+formatSyncTime(sync.lastSyncAt);
+  else syncInfo.textContent='';
+  const items=sync.getSkipped?.()||[];
+  const sig=JSON.stringify(items);
+  if(sig===previousSkipped)return;
+  previousSkipped=sig;
+  skippedDetails.hidden=!items.length;
+  if(!items.length){skippedList.replaceChildren();skippedActions.replaceChildren();return;}
+  skippedSummary.textContent=`Пропущено: ${items.length}`;
+  const hiddenCount=items.filter(x=>x.kind==='hidden').length;
+  const retryable=items.some(x=>x.kind==='error'||x.kind==='pending');
+  skippedActions.replaceChildren();
+  if(hiddenCount>1)skippedActions.append(button(`Вернуть все скрытые (${hiddenCount})`,async()=>{
+   status.textContent='Возвращаем треки…';
+   await sync.restoreHidden();
+   previousSkipped='';updateSyncInfo();
+   status.textContent='Готово';
+  },true));
+  if(retryable)skippedActions.append(button('Повторить загрузку',async()=>{
+   status.textContent='Повторная попытка…';
+   await sync.retrySkipped();
+   previousSkipped='';updateSyncInfo();
+   status.textContent=sync.lastError?'Ошибка: '+sync.lastError.message:'Готово';
+  }));
+  skippedList.replaceChildren();
+  for(const item of items){
+   const rowEl=document.createElement('div');rowEl.className='wifi-skipped-item';
+   const copy=document.createElement('div');copy.className='wifi-skipped-copy';
+   const title=document.createElement('strong');title.textContent=trackLabel(item);
+   const meta=document.createElement('span');
+   meta.textContent=[item.reason,formatSize(item.size)].filter(Boolean).join(' · ');
+   copy.append(title,meta);
+   rowEl.append(copy);
+   if(item.kind==='hidden'&&item.hash){
+    const btn=button('Вернуть',async()=>{
+     btn.disabled=true;
+     status.textContent='Возвращаем трек…';
+     await sync.restoreHidden(item.hash);
+     previousSkipped='';updateSyncInfo();
+     status.textContent='Готово';
+    });
+    btn.setAttribute('aria-label',`Вернуть ${trackLabel(item)}`);
+    rowEl.append(btn);
+   }
+   skippedList.append(rowEl);
+  }
+ };
  function button(label,fn,primary=false){
   const b=document.createElement('button');b.type='button';b.className=primary?'settings-btn-primary':'settings-btn-secondary';b.textContent=label;
   b.onclick=async()=>{try{status.textContent='';await fn();}catch(e){status.textContent=e.message;}};return b;
@@ -24,6 +87,7 @@ export function renderWifi(parent){
   const request=++generation;
   const peers=await sync.call('status');
   if(request!==generation)return;
+  updateSyncInfo();
   const snapshot=JSON.stringify(peers);
   if(snapshot===previous)return;
   previous=snapshot;devices.replaceChildren();
@@ -35,9 +99,10 @@ export function renderWifi(parent){
    }));
    devices.append(line);
   }
+  updateSyncInfo();
   if(code.dataset.count&&peers.length>Number(code.dataset.count))code.replaceChildren();
  };
- card.append(devices);
+ card.append(devices,syncInfo,skippedDetails);
  row(sync.phone?'Подключить компьютер':'Подключить телефон',button(sync.phone?'Сканировать QR-код':'Показать QR-код',async()=>{
   if(sync.phone){await sync.call('scan');await refresh();sync.tick();return;}
   code.dataset.count=(await sync.call('status')).length;
@@ -49,30 +114,6 @@ export function renderWifi(parent){
  card.append(code,status);
  if(sync.phone)row('Если адрес ПК изменился',button('Указать IP',async()=>{
   const host=prompt('Локальный IPv4 компьютера');if(host)await sync.call('address',{host,state:await sync.snapshot()});
- }));
- const o=sync.options;
- function toggle(key,label){
-  const c=document.createElement('input');c.type='checkbox';c.checked=o[key];c.onchange=()=>sync.set({[key]:c.checked});row(label,c);
- }
- toggle('auto','Автоматически при подключении');
- const select=document.createElement('select');
- for(const [key,label] of [['both','В обе стороны'],['pc','ПК → Android'],['phone','Android → ПК'],['selected','Выбранные плейлисты']])select.add(new Option(label,key));
- select.value=o.mode;row('Режим',select);
- const lists=document.createElement('div');card.append(lists);
- function choices(){
-  lists.replaceChildren();if(select.value!=='selected')return;
-  for(const p of sync.lib.getPlaylists()){
-   const c=document.createElement('input');c.type='checkbox';c.checked=o.selected.includes(p.id);
-   c.onchange=()=>sync.set({selected:c.checked?[...o.selected,p.id]:o.selected.filter(id=>id!==p.id)});
-   lists.append(row(p.name,c));
-  }
- }
- select.onchange=()=>{sync.set({mode:select.value});choices();};choices();
- for(const entry of [['playlists','Плейлисты и порядок треков'],['covers','Обложки'],['history','История прослушивания'],['resume','Позиция воспроизведения'],['appearance','Тема и оформление']])toggle(...entry);
- row('Без уведомлений о передаче',button('Синхронизировать',()=>sync.tick(true)));
- row('Удаления остаются на устройстве',button('Передать удаления',async()=>{
-  const hashes=Object.keys(sync.db.hidden);if(!hashes.length){status.textContent='Нет локальных удалений';return;}
-  if(confirm('Предложить другим устройствам убрать треков из медиатеки — '+hashes.length+'?')){Object.assign(sync.db.deleted,sync.db.hidden);await sync.save();sync.tick(true);}
  }));
  for(const [hash,id] of Object.entries(sync.db.pending||{})){
   const track=sync.lib.getTrackById(id);if(!track)continue;

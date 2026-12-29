@@ -4,6 +4,7 @@ import {openPlaylistTransfer} from './playlist-transfer.js';
 import {restorePlaylistOrder} from './playlist-membership.js';
 import {showFormDialog,showSurfaceMenu} from './surface-menu.js';
 import {formatTrackCount} from './track-count.js';
+import {deleteUnavailableTracks,unavailableTracks} from './unavailable-tracks.js';
 
 export function attachTrackSelection(ui, table, tracks, playlist) {
   const view = ui.currentView;
@@ -29,12 +30,14 @@ export function attachTrackSelection(ui, table, tracks, playlist) {
   bar.setAttribute('aria-label','Действия с выбранными треками');
   bar.innerHTML = `
     <strong class="selection-count" role="status"></strong>
+    <button type="button" class="selection-delete" aria-label="${playlist ? 'Удалить из плейлиста' : 'Удалить выбранные треки'}" title="${playlist ? 'Удалить из плейлиста' : 'Удалить выбранные треки'}">${icons.trash}</button>
     <button type="button" class="selection-save">В плейлист</button>
     <button type="button" class="selection-cancel" aria-label="Закрыть выделение">${icons.close}</button>`;
   top.append(header, mobileHeader, bar);
   table.classList.toggle('transfer-track-table', !!eligible);
 
   const primary = bar.querySelector('.selection-save');
+  const removeBtn = bar.querySelector('.selection-delete');
   const cancel = bar.querySelector('.selection-cancel');
   const count = bar.querySelector('.selection-count');
   const entry = document.createElement('button');
@@ -58,6 +61,7 @@ export function attachTrackSelection(ui, table, tracks, playlist) {
     table.classList.toggle('selecting', state.active);
     count.textContent = `Выбрано: ${state.ids.size}`;
     primary.disabled = !state.ids.size;
+    if (removeBtn) removeBtn.disabled = !state.ids.size;
     for (const row of table.querySelectorAll('.track-row')) syncRow(row);
   }
   function start(trackId) {
@@ -100,6 +104,16 @@ export function attachTrackSelection(ui, table, tracks, playlist) {
     for (const id of indices.keys()) state.ids.add(id);
     sync();
   }
+  function selectUnavailable() {
+    const missing = unavailableTracks(tracks);
+    if (!missing.length) return 0;
+    state.active = true;
+    state.ids.clear();
+    state.anchor = missing[0].id;
+    for (const track of missing) state.ids.add(track.id);
+    sync();
+    return missing.length;
+  }
 
   const refresh = () => { ui.renderSidebar(); ui.refreshCurrentView(); };
   const destination = (move, opener, list = chosen()) => {
@@ -135,7 +149,7 @@ export function attachTrackSelection(ui, table, tracks, playlist) {
           clear();
         }
       });
-      if (playlist || !eligible) items.push({
+      items.push({
         label:playlist ? 'Удалить из этого плейлиста' : 'Удалить треки',
         group:'Другие действия',icon:icons.trash,danger:true,action:removeSelected
       });
@@ -143,7 +157,8 @@ export function attachTrackSelection(ui, table, tracks, playlist) {
     showSurfaceMenu(ui, {title:`Выбрано: ${state.ids.size}`, items, anchor});
   }
   async function removeSelected() {
-    const ids = chosen().filter(track => !track.catalog).map(track => track.id);
+    const list = chosen();
+    const ids = list.filter(track => !track.catalog).map(track => track.id);
     if (!ids.length) return;
     if (playlist) {
       let previous;
@@ -163,9 +178,12 @@ export function attachTrackSelection(ui, table, tracks, playlist) {
       }});
       return;
     }
+    const onlyMissing = list.filter(track => !track.catalog).every(track => track.unavailable);
     if (!await showFormDialog(ui, {
-      title:`Удалить треки (${ids.length})?`,
-      message:'Треки будут удалены из медиатеки и файлов. Действие можно отменить в течение 8 секунд.',
+      title: onlyMissing ? `Удалить недоступные треки (${ids.length})?` : `Удалить треки (${ids.length})?`,
+      message: onlyMissing
+        ? 'Записи с ошибкой доступа будут удалены из медиатеки. Рабочие треки не пострадают. Действие можно отменить в течение 8 секунд.'
+        : 'Треки будут удалены из медиатеки и файлов. Действие можно отменить в течение 8 секунд.',
       confirm:'Удалить', danger:true
     })) return;
     ui.pendingTrackRemoval ||= new Set();
@@ -177,7 +195,7 @@ export function attachTrackSelection(ui, table, tracks, playlist) {
       const errors=[];
       for (const id of ids) {
         const track = ui.library.getTrackById(id);
-        try { if (track) await ui.music.removeTrack(track); }
+        try { if (track) await ui.music.removeTrack(track, { libraryOnly: !!track.unavailable, refresh: false }); }
         catch (error) { errors.push(error.message); }
         finally { ui.pendingTrackRemoval.delete(id); }
       }
@@ -189,6 +207,7 @@ export function attachTrackSelection(ui, table, tracks, playlist) {
   entry.onclick = () => { selectAll(); primary.focus({preventScroll:true}); };
   mobileHeader.lastElementChild.onclick = () => { start(); cancel.focus({preventScroll:true}); };
   cancel.onclick = () => clear();
+  if (removeBtn) removeBtn.onclick = () => removeSelected();
   primary.onclick = () => sourceId ? groupMenu(primary) : destination(false,primary);
   let hold = null, suppressRow = null;
   table.addEventListener('click', event => {
@@ -248,7 +267,7 @@ export function attachTrackSelection(ui, table, tracks, playlist) {
   for (const type of ['pointerup','pointercancel','lostpointercapture']) table.addEventListener(type,cancelHold);
 
   const selection = {
-    state, syncRow, start,
+    state, syncRow, start, selectUnavailable,
     matches: playlistId => eligible && table.isConnected && sourceId === playlistId,
     close: () => table.isConnected && clear(),
     menu(track, anchor) {
@@ -263,6 +282,17 @@ export function attachTrackSelection(ui, table, tracks, playlist) {
     } : {}
   };
   ui.listTrackSelection = selection;
+  if (table.closest('.track-table')) {
+    const missingBanner = table.querySelector('.unavailable-tracks-banner');
+    if (missingBanner) {
+      missingBanner.querySelector('.unavailable-select-btn').onclick = () => {
+        if (selectUnavailable()) (removeBtn || primary).focus({ preventScroll: true });
+      };
+      missingBanner.querySelector('.unavailable-delete-btn').onclick = () => {
+        deleteUnavailableTracks(ui, unavailableTracks(tracks), { onDone: () => clear(false) });
+      };
+    }
+  }
   sync();
   return selection;
 }

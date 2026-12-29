@@ -6,10 +6,10 @@ android {
 
     defaultConfig {
         applicationId "com.playerium.music"
-        minSdk 22
+        minSdk 34
         targetSdk 34
-        versionCode 94
-        versionName "1.7.72"
+        versionCode 100
+        versionName "1.7.77"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
     }
 

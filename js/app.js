@@ -160,7 +160,7 @@ class App {
 
   async handleFolderFilesReceived(folderName, folderSource, files, isAndroid, isInitial) {
     if (isInitial) this.library.blockedSources.delete(folderSource);
-    const res = await this.library.syncFolderToPlaylist(folderName, folderSource, files, isAndroid);
+    const res = await this.library.syncFolderToPlaylist(folderName, folderSource, files, isAndroid, null, true, { allowCreateFolderPlaylist: !!isInitial });
     if (res.ignored) return;
     if (res.failedCount) this.ui.showToast(`Не удалось прочитать метаданные ${res.failedCount} файлов. Повторите импорт.`, "error");
     if (res.addedCount > 0) this.ui.showToast(`В «Добавленные» добавлено ${res.addedCount} треков`, "success");

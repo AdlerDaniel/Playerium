@@ -17,7 +17,8 @@ async function scanDirectory(root) {
       if (entry.isDirectory()) await visit(fullPath);
       else if (entry.isFile() && !internalAudio(entry.name) && (AUDIO_EXTS.has(path.extname(entry.name).toLowerCase()))) {
         const stat = await fs.stat(fullPath);
-        files.push({ name: entry.name, fullPath, relativePath: path.relative(root, fullPath).replaceAll('\\', '/'), size: stat.size, lastModified: stat.mtimeMs });
+        const birthtimeMs = Number.isFinite(stat.birthtimeMs) && stat.birthtimeMs > 0 ? stat.birthtimeMs : stat.mtimeMs;
+        files.push({ name: entry.name, fullPath, relativePath: path.relative(root, fullPath).replaceAll('\\', '/'), size: stat.size, lastModified: stat.mtimeMs, dateCreated: birthtimeMs });
       }
     }
   }
@@ -36,7 +37,7 @@ async function findRelocatedAudio(original, roots, identity={}) {
     let root,files;try{root=await fs.realpath(approved);files=await scanDirectory(root);}catch{continue;}
     for(const file of files){
       const stable=/\[([a-f0-9]+)\]\.[^.]+$/i.exec(file.name)?.[1];
-      const same=key?stable?.toLowerCase()===key.toLowerCase():file.name.normalize('NFC').toLowerCase()===name&&file.size===size&&Math.abs(file.lastModified-modified)<1;
+      const same=key?stable?.toLowerCase()===key.toLowerCase():file.name.normalize('NFC').toLowerCase()===name&&file.size===size&&Math.abs(file.lastModified-modified)<2000;
       if(!same)continue;
       const real=await fs.realpath(file.fullPath).catch(()=>null);
       if(real&&isInside(root,real))matches.set(real,{...file,fullPath:real,folderSource:root,folderName:path.basename(root),previousPath:original});

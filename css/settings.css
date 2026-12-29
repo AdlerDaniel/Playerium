@@ -399,3 +399,32 @@ input:checked + .slider-toggle:before {
  .settings-redesigned .eq-fader-val,.settings-redesigned .eq-fader-freq { font-size:10px; }
 }
 @media(prefers-reduced-motion:reduce){.settings-redesigned .is-loading::before{animation:none}}
+
+.settings-version {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 0 4px;
+  padding: 8px 0 16px;
+  color: var(--sp-text-subdued);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.settings-version #btnCheckUpdatesManual {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  min-height: 36px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  color: inherit;
+  background: transparent;
+  cursor: pointer;
+}
+.settings-version #btnCheckUpdatesManual:is(:hover,:focus-visible) { color: var(--sp-green); }
+.settings-version #btnCheckUpdatesManual:disabled { opacity: .5; cursor: wait; }
+.settings-version [role=status] { flex-basis: 100%; text-align: center; overflow-wrap: anywhere; }
+.settings-version [role=status]:empty { display: none; }
+.is-mobile .settings-version #btnCheckUpdatesManual { width: 44px; min-height: 44px; }

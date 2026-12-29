@@ -73,9 +73,11 @@ export class WifiRemote {
   }
   if(msg.type==='connected'){
    this.peers.set(peer,{});this.publish(true);this.notify();
-   this.send(peer,{type:'clock',at:performance.now()}).catch(()=>{});return;
+   this.send(peer,{type:'clock',at:performance.now()}).catch(()=>{});
+   this.sync.scheduleEdit?.(80);return;
   }
   const device=this.peers.get(peer);if(!device)return;
+  if(msg.type==='syncNow'){this.sync.scheduleEdit?.(80);return;}
   if(msg.type==='refresh'){this.publish(true);return;}
   if(msg.type==='clock'){
    this.send(peer,{type:'clockReply',at:msg.at}).catch(()=>{});return;

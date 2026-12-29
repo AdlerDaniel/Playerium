@@ -14,7 +14,24 @@ import { ID3Parser } from "./id3-parser.js";
 
 const DB_NAME = "spotify_local_player_db";
 const DB_VERSION = 3;
+const MIN_REAL_FILE_DATE = Date.UTC(2000, 0, 1);
 const documentKey=value=>{try{const uri=new URL(value),parts=uri.pathname.split('/'),at=parts.indexOf('document');return uri.protocol==='content:'&&at>=0&&parts[at+1]?'document:'+(uri.username?uri.username+'@':'')+uri.host+':'+decodeURIComponent(parts[at+1]):null;}catch{return null;}};
+const normalizeFileName=name=>String(name||'').normalize('NFC').toLocaleLowerCase();
+function fileAddedDate(f){
+  const maxAllowed=Date.now()+86400000;
+  const values=[f?.dateCreated,f?.birthtimeMs,f?.lastModified,f?.file?.lastModified]
+    .map(Number)
+    .filter(v=>Number.isFinite(v)&&v>=MIN_REAL_FILE_DATE&&v<=maxAllowed);
+  return values.length?Math.min(...values):null;
+}
+function sameMovedAudio(existing,candidate){
+  if(!existing||!candidate)return false;
+  if(candidate.downloadId&&existing.downloadId)return existing.downloadId===candidate.downloadId;
+  const size=Number(candidate.fileSize??candidate.size),mod=Number(candidate.lastModified);
+  return normalizeFileName(existing.fileName)===normalizeFileName(candidate.fileName??candidate.name)
+    &&size>0&&existing.fileSize===size
+    &&Number(existing.lastModified)>0&&mod>0&&Math.abs(Number(existing.lastModified)-mod)<2000;
+}
 
 export class Library {
   constructor() {
@@ -30,6 +47,7 @@ export class Library {
     this.coverUrls = new Map();
     this.blockedSources = new Set();
     this.removedSources = new Set();
+    this.suppressedFolderPlaylists = new Set();
   }
 
   async init() {
@@ -87,6 +105,8 @@ export class Library {
   async loadAll() {
     const removed=await this.getFromStore('settings','removedTracks');
     this.removedSources=new Set(removed?.value || []);
+    const suppressed=await this.getFromStore('settings','suppressedFolderPlaylists');
+    this.suppressedFolderPlaylists=new Set(suppressed?.value || []);
     const tracks = await this.getAllFromStore("tracks");
     const corrected = [];
     for (const t of tracks) {
@@ -141,7 +161,7 @@ export class Library {
       const tx = this.db.transaction(storeName, "readonly");
       const store = tx.objectStore(storeName);
       const req = store.getAll();
-      req.onsuccess = () => resolve(req.result || []);
+      req.onsuccess = () => resolve((req.result || []).filter(Boolean));
       req.onerror = () => resolve([]);
     });
   }
@@ -197,6 +217,10 @@ export class Library {
 
   getTracks() {
     return Array.from(this.tracks.values()).filter(t=>!isInternalAudioFile(t.fileName||t.sourceKey||t.filePath||t.nativeUri));
+  }
+
+  getUnavailableTracks() {
+    return this.getTracks().filter(t=>!!t.unavailable&&!t.catalog);
   }
 
   getTrackById(id) {
@@ -284,11 +308,13 @@ export class Library {
       applyTrackEdits(existing);
       const title=existing.userEdits?.title || normalizeTrackTitle(existing.title);if(title!==existing.title){existing.title=title;changed=true;}
       if(file.downloadId&&existing.downloadId!==file.downloadId){existing.downloadId=file.downloadId;changed=true;}
+      const fileDate=fileAddedDate(file);
+      if(fileDate!==null&&(!existing.dateAdded||fileDate<existing.dateAdded)){existing.dateAdded=fileDate;changed=true;}
       if(expected&&existing.recordingKey!==`${expected.artist}|${expected.title}`){existing.recordingKey=`${expected.artist}|${expected.title}`;changed=true;}
       if(changed){await this.putInStore('tracks',existing);this.onLibraryChanged?.();}
       return existing;
     }
-    await this.syncFolderToPlaylist(file.folderName,file.folderSource,[file],!!file.uri,null,false);
+    await this.syncFolderToPlaylist(file.folderName,file.folderSource,[file],!!file.uri,null,false,{keepTracksIfSuppressed:true});
     const track=this.getTracks().find(t=>t.sourceKey===(file.fullPath||file.uri));
     if(!track)throw Error('Не удалось добавить трек');
     const {pictureBase64,...metadata}=file.metadata || {};
@@ -383,10 +409,23 @@ export class Library {
     }));
   }
 
-  deletePlaylist(id) {
-    return writePlaylistChanges(this, [id], [], (latest, _save, remove) => {
-      if (latest.get(id)) remove(id);
+  persistSuppressedFolderPlaylists() {
+    return this.putInStore('settings', { key: 'suppressedFolderPlaylists', value: [...this.suppressedFolderPlaylists] });
+  }
+
+  async deletePlaylist(id) {
+    const deleted = await writePlaylistChanges(this, [id], [], (latest, _save, remove) => {
+      const existing = latest.get(id);
+      if (existing) remove(id);
+      return existing;
     });
+    if (deleted?.folderSource) {
+      this.suppressedFolderPlaylists.add(deleted.folderSource);
+      await this.persistSuppressedFolderPlaylists();
+      if (window.electronAPI?.unwatchFolder && !deleted.isAndroid && !deleted.folderSource.startsWith("web:") && !deleted.folderSource.startsWith("content:") && deleted.folderSource !== "android-files") {
+        await window.electronAPI.unwatchFolder(deleted.folderSource).catch(() => {});
+      }
+    }
   }
 
   addTrackToPlaylist(playlistId, trackId) {
@@ -551,9 +590,9 @@ export class Library {
     this.blockedSources.delete(folderSource);
     for(const key of this.removedSources)if(key.startsWith(folderSource+'/'))this.removedSources.delete(key);
     await this.putInStore('settings',{key:'removedTracks',value:[...this.removedSources]});
-    const descriptors = files.map(file => ({ name: file.name, size: file.size, lastModified: file.lastModified,
+    const descriptors = files.map(file => ({ name: file.name, size: file.size, lastModified: file.lastModified, dateCreated: file.dateCreated || file.birthtimeMs || null,
       relativePath: file.relativePath || (file.webkitRelativePath ? file.webkitRelativePath.split("/").slice(1).join("/") : file.name), file, handle: file.handle }));
-    const result = await this.syncFolderToPlaylist(folderName, folderSource, descriptors, false, progressCallback, false);
+    const result = await this.syncFolderToPlaylist(folderName, folderSource, descriptors, false, progressCallback, false, { allowCreateFolderPlaylist: true });
     return result.addedCount;
   }
 
@@ -624,8 +663,10 @@ export class Library {
     this.folders = [];
 
     this.removedSources.clear();
+    this.suppressedFolderPlaylists.clear();
     const tx = this.db.transaction(["tracks", "playlists", "folders", "files", "settings"], "readwrite");
     tx.objectStore('settings').delete('removedTracks');
+    tx.objectStore('settings').delete('suppressedFolderPlaylists');
     tx.objectStore("tracks").clear();
     tx.objectStore("playlists").clear();
     tx.objectStore("folders").clear();
@@ -649,12 +690,23 @@ export class Library {
     return result;
   }
 
-  async importFolder(folderName, folderSource, files, isAndroid = false, progressCallback = null, replaceContents = true) {
+  async importFolder(folderName, folderSource, files, isAndroid = false, progressCallback = null, replaceContents = true, options = {}) {
     if (this.blockedSources.has(folderSource)) return { ignored: true };
+    const { allowCreateFolderPlaylist = false, keepTracksIfSuppressed = false } = options || {};
     const audio = files.filter(f => !isInternalAudioFile(f.name||f.fullPath||f.uri)&&/\.(mp3|flac|wav|ogg|m4a|aac|opus)$/i.test(f.name));
     const identity = f => f.fullPath || f.uri || `${folderSource}/${f.relativePath || f.name}`;
     let playlist = this.findPlaylistByFolderSource(folderSource);
-    const isNewPlaylist = !playlist;
+    const suppressed = !playlist && this.suppressedFolderPlaylists.has(folderSource);
+    if (suppressed) {
+      if (allowCreateFolderPlaylist) {
+        this.suppressedFolderPlaylists.delete(folderSource);
+        await this.persistSuppressedFolderPlaylists();
+      } else if (!keepTracksIfSuppressed) {
+        return { ignored: true, suppressed: true };
+      }
+    }
+    const skipPlaylistSave = suppressed && !allowCreateFolderPlaylist && keepTracksIfSuppressed;
+    const isNewPlaylist = !playlist && !skipPlaylistSave;
     if (!playlist) {
       playlist = { id: `pl_fld_${crypto.randomUUID()}`, name: folderName, description: `Авто-плейлист папки: ${folderName}`,
         trackIds: [], createdAt: Date.now(), updatedAt: Date.now(), coverUrl: null, isFolderPlaylist: true, folderSource, isAndroid };
@@ -678,7 +730,7 @@ export class Library {
       let track = index.get(key)||index.get(documentKey(f.uri));
       if(!track){
         const savedKey=/\[([a-f0-9]+)\]\.[^.]+$/i.exec(f.name)?.[1],downloadId=f.downloadId||(savedKey?'song_'+savedKey:null);
-        const candidates=this.getTracks().filter(t=>downloadId?t.downloadId===downloadId:t.unavailable&&t.fileName===f.name&&t.fileSize===f.size&&Number(t.lastModified)>0&&Math.abs(t.lastModified-f.lastModified)<1);
+        const candidates=this.getTracks().filter(t=>downloadId?t.downloadId===downloadId:t.unavailable&&sameMovedAudio(t,{fileName:f.name,fileSize:f.size,lastModified:f.lastModified}));
         if(candidates.length===1)track=candidates[0];
       }
       // A native download can move into a gallery-hidden directory after an update.
@@ -691,6 +743,7 @@ export class Library {
           track = candidates[0]; restoredLegacy.add(track.id);
         }
       }
+      const isNewTrack = !track;
       const changed = !track || track.sourceKey !== key || track.fileSize !== f.size || track.lastModified !== f.lastModified || !track.metadataImported || track.metadataVersion!==3;
       if (changed) {
         const cleanName = f.name.replace(/\.[^/.]+$/, "");
@@ -714,10 +767,14 @@ export class Library {
         } catch (error) { parsed = false; failedCount++; console.warn("Metadata import failed:", f.name, error); }
         const id = track?.id || `trk_${crypto.randomUUID()}`;
         const previous = track;
+        const fileDate = fileAddedDate(f);
+        const dateAdded = previous?.dateAdded && fileDate !== null
+          ? Math.min(previous.dateAdded, fileDate)
+          : (fileDate ?? previous?.dateAdded ?? Date.now());
         track = { ...previous, ...metadata, id, downloadId:f.downloadId || previous?.downloadId || null, fileName: f.name, fileSize: f.size || 0, lastModified: f.lastModified,
           sourceAliases:[...new Set([...(previous?.sourceAliases||[]),previous?.sourceKey,previous?.filePath,previous?.nativeUri].filter(value=>value&&value!==key))],
           sourceKey: key, folderSource, folderName, filePath: f.fullPath || null, nativeUri: f.uri || null,
-          liked: previous?.liked || false, dateAdded: previous?.dateAdded || Date.now(), metadataImported: parsed, metadataVersion: 3, unavailable: false };
+          liked: previous?.liked || false, dateAdded, metadataImported: parsed, metadataVersion: 3, unavailable: false };
         if(previous&&(previous.fileSize!==track.fileSize||previous.lastModified!==track.lastModified)){
           // Keep the logical recording ID, but never certify edited bytes using an old measurement.
           for(const key of ['audioKey','normalization','normalizationStamp','normalizationGain','normalizationKey'])if(metadata[key]===undefined)delete track[key];
@@ -734,19 +791,34 @@ export class Library {
         if (f.file) await this.putInStore("files", { id, ...(f.handle ? { handle: f.handle } : { blob: f.file }) });
         await this.putInStore("tracks", track);
         this.tracks.set(id, track); index.set(key, track);
-      } else if (track.unavailable) {
-        track.unavailable = false; await this.putInStore("tracks", track);
+      } else {
+        const fileDate = fileAddedDate(f);
+        let updated = false;
+        if (track.unavailable) { track.unavailable = false; updated = true; }
+        if (fileDate !== null && (!track.dateAdded || fileDate < track.dateAdded)) { track.dateAdded = fileDate; updated = true; }
+        if (updated) await this.putInStore("tracks", track);
       }
-      if (!playlistIds.has(track.id)) addedCount++;
+      if (skipPlaylistSave ? isNewTrack : !playlistIds.has(track.id)) addedCount++;
       ids.push(track.id);
       progressCallback?.(i + 1, audio.length, f.name);
       if (i % 20 === 0) await new Promise(resolve => setTimeout(resolve, 0));
     }
-    // Preserve IDs/likes/manual playlists, but remove disappeared files from the folder playlist.
+    // Preserve IDs/likes/manual playlists, relink moved files into their active folder record,
+    // and mark genuinely missing files unavailable.
     const importedIds = new Set(ids);
     for (const id of (replaceContents ? playlist.trackIds.filter(id => !importedIds.has(id)) : [])) {
       const t = this.tracks.get(id);
-      if (t?.folderSource===folderSource) { t.unavailable = true; await this.putInStore("tracks", t); }
+      if (t?.folderSource!==folderSource) continue;
+      const movedMatches = this.getTracks().filter(other => other.id!==t.id && !other.unavailable && other.folderSource!==folderSource && sameMovedAudio(other,t));
+      if (movedMatches.length===1) {
+        await this.mergeDuplicateTracks(movedMatches[0].id, t.id);
+      } else {
+        t.unavailable = true; await this.putInStore("tracks", t);
+      }
+    }
+    if (skipPlaylistSave) {
+      this.onLibraryChanged?.();
+      return { playlist: null, addedCount, failedCount, isNewPlaylist: false, suppressed: true };
     }
     playlist.trackIds = [...new Set(replaceContents ? ids : [...playlist.trackIds, ...ids])];
     playlist.updatedAt = Date.now();

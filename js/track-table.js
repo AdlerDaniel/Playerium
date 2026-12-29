@@ -7,6 +7,8 @@ import {attachTrackSelection} from './track-selection.js';
 import {decorateTrackState} from './track-state.js';
 import {installPlaylistDrop} from './playlist-composer.js';
 import {trackRange} from './track-edits.js';
+import {unavailableTracks} from './unavailable-tracks.js';
+import {formatTrackCount} from './track-count.js';
 export function createTrackTable(tracks, playlistContext = null) {
     tracks=tracks.filter(track=>!this.pendingTrackRemoval?.has(track.id));
     this.interfaceTracks||=new Map();for(const track of tracks)if(track.catalog)this.interfaceTracks.set(track.id,track);
@@ -56,6 +58,23 @@ export function createTrackTable(tracks, playlistContext = null) {
     }
 
     installPlaylistDrop(this,table,playlistContext);
+    const missing=unavailableTracks(tracks);
+    if(missing.length){
+      const banner=document.createElement('div');
+      banner.className='unavailable-tracks-banner';
+      banner.setAttribute('role','status');
+      banner.innerHTML=`
+        <span class="unavailable-banner-icon" aria-hidden="true">!</span>
+        <div class="unavailable-banner-copy">
+          <strong>Недоступно: ${formatTrackCount(missing.length)}</strong>
+          <span>Файлы не найдены или перемещены за пределы добавленных папок.</span>
+        </div>
+        <div class="unavailable-banner-actions">
+          <button type="button" class="settings-btn-secondary unavailable-select-btn">Выбрать</button>
+          <button type="button" class="settings-btn-primary danger unavailable-delete-btn">Удалить (${missing.length})</button>
+        </div>`;
+      table.prepend(banner);
+    }
     const selection=attachTrackSelection(this,table,tracks,playlistContext);
     const createRow = (track, index, virtual = false) => {
       const row = document.createElement("div");

@@ -124,16 +124,6 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-      - name: Verify Android music runtime on a device
-        uses: reactivecircus/android-emulator-runner@v2
-        with:
-          api-level: 29
-          arch: x86_64
-          disable-animations: true
-          script: |
-            gradle -p android connectedDebugAndroidTest --no-daemon
-            adb pull /data/local/tmp/playerium-media-card.png android/app/build/outputs/androidTest-results/media-card-29.png
-            adb pull /data/local/tmp/playerium-playlist-start.log android/app/build/outputs/androidTest-results/playlist-start-29.log
       - name: Verify music processing on modern Android with 16 KB pages
         uses: reactivecircus/android-emulator-runner@v2
         with:

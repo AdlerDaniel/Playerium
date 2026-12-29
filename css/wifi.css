@@ -7,6 +7,24 @@
 .wifi-settings summary{cursor:pointer}
 .wifi-settings details button{display:block;margin:8px 0;max-width:100%;white-space:normal;text-align:left}
 .wifi-settings button{flex-shrink:0}
+.wifi-skipped{margin-top:4px;border-top:1px solid color-mix(in srgb,currentColor 14%,transparent)}
+.wifi-skipped summary{font-weight:600;min-height:44px;display:flex;align-items:center;justify-content:space-between;gap:8px;list-style:none}
+.wifi-skipped summary::-webkit-details-marker{display:none}
+.wifi-skipped summary::after{content:'▾';font-size:.95rem;opacity:.75;transition:transform 160ms ease}
+.wifi-skipped[open] summary::after{transform:rotate(180deg)}
+.wifi-skipped-actions{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:8px}
+.wifi-skipped-list{display:grid;gap:8px}
+.wifi-skipped-item{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 12px;border-radius:10px;background:color-mix(in srgb,currentColor 6%,transparent);flex-wrap:wrap}
+.wifi-skipped-copy{min-width:0;flex:1 1 180px;display:grid;gap:2px}
+.wifi-skipped-copy strong{font-size:.94rem;overflow-wrap:anywhere}
+.wifi-skipped-copy span{font-size:.82rem;color:var(--sp-text-secondary,inherit);opacity:.85;overflow-wrap:anywhere}
+.wifi-settings .wifi-skipped :is(.settings-btn-primary,.settings-btn-secondary){display:inline-flex;align-items:center;justify-content:center;margin:0;text-align:center;min-height:40px}
+@media(max-width:600px){
+ .wifi-settings .wifi-skipped :is(.settings-btn-primary,.settings-btn-secondary){width:100%;min-height:44px}
+}
+@media(prefers-reduced-motion:reduce){
+ .wifi-skipped summary::after{transition:none}
+}
 
 .connect-trigger{display:grid;place-items:center;flex-shrink:0}
 .connect-trigger svg,#mobileFullscreenPlayer #btnMobileConnect svg{width:21px;height:21px;fill:none;stroke:currentColor}

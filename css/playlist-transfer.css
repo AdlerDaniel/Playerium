@@ -305,3 +305,73 @@
 @media (prefers-reduced-motion: reduce) {
   .playlist-transfer-panel, .track-row { animation: none; transition: none; }
 }
+
+.unavailable-tracks-banner {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+  padding: 12px 14px;
+  margin: 0 0 12px;
+  border-radius: 12px;
+  background: var(--surface-control, var(--sp-dark-800));
+  border: 1px solid var(--theme-border);
+  color: var(--sp-text-primary);
+}
+.unavailable-banner-icon {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  flex: 0 0 28px;
+  border-radius: 50%;
+  font-weight: 800;
+  font-size: 15px;
+  color: #fff;
+  background: var(--sp-red, #e91429);
+}
+.unavailable-banner-copy {
+  display: grid;
+  gap: 2px;
+  flex: 1 1 200px;
+  min-width: 0;
+}
+.unavailable-banner-copy strong { font-size: 14px; font-weight: 650; }
+.unavailable-banner-copy span { font-size: 12px; line-height: 1.4; color: var(--sp-text-secondary); }
+.unavailable-banner-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-left: auto;
+}
+.unavailable-banner-actions button { min-height: 38px; padding: 0 14px; font-size: 13px; }
+.unavailable-delete-btn.danger {
+  background: var(--sp-red, #e91429);
+  color: #fff;
+}
+.unavailable-delete-btn.danger:hover { filter: brightness(1.08); }
+.track-selection-bar .selection-delete {
+  display: grid;
+  place-items: center;
+  flex: 0 0 38px;
+  width: 38px;
+  min-height: 38px;
+  padding: 0;
+  border-radius: 8px;
+  color: var(--sp-danger, #f15e6c);
+  background: transparent;
+}
+.track-selection-bar .selection-delete svg { width: 18px; height: 18px; }
+.track-selection-bar .selection-delete:disabled { opacity: 0.4; cursor: default; }
+.track-selection-bar .selection-delete:hover:not(:disabled) { background: var(--surface-control-hover); }
+.is-mobile .track-selection-bar .selection-delete { flex-basis: 40px; width: 40px; min-height: 44px; }
+@media (max-width: 360px) {
+  .track-table-tools .track-selection-bar { gap: 4px; padding: 0 4px 0 8px; }
+  .track-selection-bar .selection-save { padding: 0 10px; font-size: 12px; }
+  .track-selection-bar .selection-cancel { flex-basis: 38px; width: 38px; }
+}
+.is-mobile .unavailable-banner-actions { width: 100%; margin-left: 0; }
+.is-mobile .unavailable-banner-actions button { flex: 1; min-height: 44px; }
+#btnRemoveUnavailable:disabled { opacity: 0.45; cursor: default; }
+#btnRemoveUnavailable:not(:disabled) { border-color: var(--sp-danger, #f15e6c); color: var(--sp-danger, #f15e6c); }

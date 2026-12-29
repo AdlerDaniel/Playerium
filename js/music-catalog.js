@@ -448,11 +448,15 @@ export class MusicCatalog {
     if(window.AndroidBridge && !this.library.getTracks().some(t=>t.sourceKey===file.uri))file=await this.request('describe',{downloadId:file.downloadId});
     await this.library.addDownloaded(file,null);
   }}catch{}}
-  async removeTrack(track) {
+  async removeTrack(track, { libraryOnly = false, refresh = true } = {}) {
     if(this.downloads.size && this.downloads.has(track.id))return;
     if(this.ui.player.currentTrack?.id===track.id)this.ui.player.stopTrack?.();
-    if(track.downloadId)await this.request('delete',{downloadId:track.downloadId});
+    if(track.downloadId && !libraryOnly){
+      try{await this.request('delete',{downloadId:track.downloadId});}
+      catch(error){if(!track.unavailable)throw error;}
+    }
     await this.library.removeTrack(track.id);
-    this.ui.player.removeTrack?.(track.id);this.cache.clear();this.ui.refreshCurrentView();this.ui.renderSidebar();
+    this.ui.player.removeTrack?.(track.id);this.cache.clear();
+    if(refresh){this.ui.refreshCurrentView();this.ui.renderSidebar();}
   }
 }

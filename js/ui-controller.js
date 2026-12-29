@@ -170,6 +170,23 @@ export class UIController {
     });
     const volumeContainer = document.getElementById('volumeSliderContainer');
     document.getElementById('btnVolumeIcon').addEventListener('click', () => this.player.toggleMute());
+    if (!this.isMobile) document.addEventListener('wheel', event => {
+      if (event.defaultPrevented || event.ctrlKey || event.metaKey || !event.deltaY ||
+          Math.abs(event.deltaX) > Math.abs(event.deltaY)) return;
+      const area = event.target.closest?.('.bottom-player, .cinema-volume, .output-controls label');
+      if (!area) return;
+      event.preventDefault();
+      const slider = area.querySelector('input[data-volume]');
+      const current = slider ? Number(slider.value) : Math.round(this.player.volume * 100);
+      const percent = Math.max(0, Math.min(100, current - Math.sign(event.deltaY)));
+      if (percent === current) return;
+      if (slider) {
+        slider.value = percent;
+        slider.dispatchEvent(new Event('input', { bubbles: true }));
+      } else {
+        this.player.setVolume(percent / 100);
+      }
+    }, { passive: false });
     bindSlider(volumeContainer, {
       label: 'Громкость', getValue: () => this.player.volume * 100,
       preview: percent => this.player.setVolume(percent / 100),

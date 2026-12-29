@@ -134,3 +134,20 @@
   #mobileFullscreenPlayer #mobileFsArtwork img {min-width:0;min-height:0;object-fit:cover}
   #mobileFullscreenPlayer .mobile-fs-artwork-container {padding:6px 0!important}
 }
+
+/* Keep the fade inside the playlist gutter and the bottom edge of the player. */
+body.interface-refresh {
+  --play-glow: color-mix(in srgb, var(--sounder-accent, var(--sp-green)) 40%, transparent);
+}
+.interface-refresh :is(.btn-primary-play, .continue-play, .cinema-play) {
+  box-shadow: 0 8px 22px -4px var(--play-glow);
+}
+.interface-refresh:not(.is-mobile) .btn-play-pause {
+  box-shadow: 0 5px 16px -3px var(--play-glow);
+}
+@media (hover: hover) {
+  .interface-refresh:not(.is-mobile) .btn-play-pause:hover {
+    box-shadow: 0 6px 17px -3px color-mix(in srgb, var(--sounder-accent, var(--sp-green)) 52%, transparent);
+  }
+}
+.interface-refresh .mobile-fs-play-btn { box-shadow: 0 12px 30px var(--play-glow); }

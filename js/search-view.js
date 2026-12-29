@@ -87,7 +87,7 @@ function drawResults(ui,wrapper,current){
     const key=JSON.stringify([ui.searchFilter,ui.currentView.sort,visible,tracks.length>4,tracks.length?null:loading,
       bestArtist&&[bestArtist.name,bestArtist.portraitUrl,bestArtist.pictureUrl,bestArtist.deezerId]]);
     const signature=JSON.stringify([key,rows,loading,error,
-      ui.library.getPlaylists().filter(p=>normalize(p.name).includes(normalize(query))).map(p=>[p.id,p.name,p.coverUrl]),artists.map(a=>[a.name,a.portraitUrl,a.pictureUrl,a.id,a.deezerId]),
+      ui.library.getPlaylists().filter(p=>!p.isFolderPlaylist&&normalize(p.name).includes(normalize(query))).map(p=>[p.id,p.name,p.coverUrl]),artists.map(a=>[a.name,a.portraitUrl,a.pictureUrl,a.id,a.deezerId]),
       albums.map(a=>[a.id,a.name,a.year,a.count,a.collectionId,a.deezerAlbumId,a.pictureUrl,a.tracks?.map(t=>t.id)])]);
     if(signature===lastSignature)return;
     lastSignature=signature;
@@ -151,7 +151,7 @@ function drawResults(ui,wrapper,current){
         results.append(section);
       }
       makeCards('artists','Исполнители',[...artistMap.values()]);
-      makeCards('playlists','Плейлисты',ui.library.getPlaylists().filter(p=>normalize(p.name).includes(normalize(query))).map(p=>({name:p.name,subtitle:'Плейлист',playlist:p,tracks:ui.library.getPlaylistTracks(p.id),pictureUrl:p.coverUrl,action:()=>ui.navigateTo({type:'playlist',id:p.id,title:p.name})})));
+      makeCards('playlists','Плейлисты',ui.library.getPlaylists().filter(p=>!p.isFolderPlaylist&&normalize(p.name).includes(normalize(query))).map(p=>({name:p.name,subtitle:'Плейлист',playlist:p,tracks:ui.library.getPlaylistTracks(p.id),pictureUrl:p.coverUrl,action:()=>ui.navigateTo({type:'playlist',id:p.id,title:p.name})})));
     }
     if(!albums.length&&loading&&['all','albums'].includes(ui.searchFilter))results.append(loadingCards(5));
     if(!tracks.length&&loading&&ui.searchFilter==='songs')results.append(loadingRows());

@@ -18,13 +18,16 @@ import javax.net.ssl.*;
 import static java.nio.charset.StandardCharsets.UTF_8;
 
 final class WifiLink {
-    static final int QR=4791, BLOCK=1024*1024;
+    static final int QR=4791, BLOCK=4*1024*1024;
     private final MainActivity owner;
     private final WebView view;
     private final SharedPreferences prefs;
-    private final ExecutorService worker=Executors.newSingleThreadExecutor();
+    private final ExecutorService metaWorker=Executors.newSingleThreadExecutor();
+    private final ExecutorService hashWorker=Executors.newFixedThreadPool(2);
+    private final ExecutorService transferWorker=Executors.newFixedThreadPool(3);
+    private final Map<String,SSLContext> sslCache=new ConcurrentHashMap<>();
     private final File root;
-    private final Map<String,String> sources=new HashMap<>();
+    private final Map<String,String> sources=new ConcurrentHashMap<>();
     private int scanId;
     private volatile boolean closed;
     private volatile JSONObject peer;
@@ -139,7 +142,9 @@ final class WifiLink {
     synchronized void close(){
         if(closed)return;
         closed=true;
-        worker.shutdownNow();
+        metaWorker.shutdownNow();
+        hashWorker.shutdownNow();
+        transferWorker.shutdownNow();
         // TLS close_notify performs network I/O. onDestroy runs on the UI thread.
         sender.execute(this::dropControl);
         sender.shutdown();
@@ -173,16 +178,23 @@ final class WifiLink {
                 ScanOptions options=new ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE).setBeepEnabled(false).setOrientationLocked(false).setPrompt("Наведите камеру на QR-код Playerium на ПК");
                 owner.startActivityForResult(options.createScanIntent(owner),QR);
             });
-        }else worker.execute(()->{
-            try{Object v=call(op,new JSONObject(input));reply(id,v instanceof String?JSONObject.quote((String)v):String.valueOf(v),"");}
-            catch(Exception e){reply(id,null,e instanceof SecurityException?"Проверьте сопряжение и доступ к файлу":"Нет связи с ПК или файл недоступен");}
-        });
+        }else {
+            ExecutorService pool="push".equals(op)||"receive".equals(op)?transferWorker:("hash".equals(op)||"stage".equals(op)||"register".equals(op)?hashWorker:metaWorker);
+            pool.execute(()->{
+                try{Object v=call(op,new JSONObject(input));reply(id,v instanceof String?JSONObject.quote((String)v):String.valueOf(v),"");}
+                catch(Exception e){
+                    String detail=e.getMessage();
+                    String msg=e instanceof SecurityException?(detail!=null&&!detail.isEmpty()?detail:"Проверьте сопряжение и доступ к файлу"):(detail!=null&&detail.startsWith("HTTP ")?detail:"Нет связи с ПК или файл недоступен");
+                    reply(id,null,msg);
+                }
+            });
+        }
     }
     void result(Intent intent){
         String raw=intent==null?null:intent.getStringExtra("SCAN_RESULT");
         int id=scanId;
         if(raw==null){reply(id,null,"Сканирование отменено");return;}
-        worker.execute(()->{
+        metaWorker.execute(()->{
             try{
                 JSONObject next=new JSONObject(raw);
                 if(next.getInt("v")!=1||!valid(next.getString("pin"))||!valid(next.getString("secret")))throw new IOException();
@@ -210,6 +222,8 @@ final class WifiLink {
         try(InputStream f=in){for(int n;(n=f.read(b))!=-1;)md.update(b,0,n);}return hex(md.digest());
     }
     private SSLContext pinned(String pin)throws Exception{
+        SSLContext cached=sslCache.get(pin);
+        if(cached!=null)return cached;
         SSLContext ssl=SSLContext.getInstance("TLS");
         ssl.init(null,new TrustManager[]{new X509TrustManager(){
             public X509Certificate[] getAcceptedIssuers(){return new X509Certificate[0];}
@@ -219,12 +233,13 @@ final class WifiLink {
                 catch(Exception ignored){}throw new CertificateException("Wrong Playerium identity");
             }
         }},null);
+        sslCache.put(pin,ssl);
         return ssl;
     }
     private byte[] send(JSONObject p,String route,byte[] body)throws Exception{
-        if(closed)throw new IOException();
+        if(closed)throw new IOException("closed");
         String host=p.getString("host"),pin=p.getString("pin");
-        if(!host.matches("[0-9]{1,3}(\\.[0-9]{1,3}){3}")||!InetAddress.getByName(host).isSiteLocalAddress())throw new IOException();
+        if(!host.matches("[0-9]{1,3}(\\.[0-9]{1,3}){3}")||!InetAddress.getByName(host).isSiteLocalAddress())throw new IOException("bad host");
         SSLContext ssl=pinned(pin);
         HttpsURLConnection c=(HttpsURLConnection)new URL("https://"+host+":"+port+"/"+route).openConnection(Proxy.NO_PROXY);
         c.setSSLSocketFactory(ssl.getSocketFactory());
@@ -232,14 +247,20 @@ final class WifiLink {
             try{return host.equals(h)&&pin.equals(hex(MessageDigest.getInstance("SHA-256").digest(session.getPeerCertificates()[0].getEncoded())));}
             catch(Exception e){return false;}
         });
-        c.setInstanceFollowRedirects(false);c.setConnectTimeout(2800);c.setReadTimeout(route.startsWith("get/")?45000:20000);
-        c.setRequestProperty("Connection","close");c.setRequestProperty("X-Device",p.getString("token"));
+        c.setInstanceFollowRedirects(false);c.setConnectTimeout(2500);c.setReadTimeout(route.startsWith("get/")||route.startsWith("put/")?45000:20000);
+        c.setRequestProperty("X-Device",p.getString("token"));
         if(route.equals("pair"))c.setRequestProperty("X-Invite",p.getString("secret"));
         try{
-            if(body!=null){c.setDoOutput(true);c.setFixedLengthStreamingMode(body.length);try(OutputStream out=c.getOutputStream()){out.write(body);}}
-            if(c.getResponseCode()!=200)throw new SecurityException();
-            try(InputStream in=c.getInputStream();ByteArrayOutputStream out=new ByteArrayOutputStream()){
-                byte[] b=new byte[32768];for(int n;(n=in.read(b))!=-1;){if(out.size()+n>16*BLOCK)throw new IOException();out.write(b,0,n);}
+            if(body!=null){c.setDoOutput(true);c.setFixedLengthStreamingMode(body.length);try(OutputStream out=new BufferedOutputStream(c.getOutputStream(),262144)){out.write(body);out.flush();}}
+            int code=c.getResponseCode();
+            if(code!=200){
+                String reason="";
+                try(InputStream err=c.getErrorStream()){if(err!=null){byte[] eb=new byte[256];int en=err.read(eb);if(en>0)reason=new String(eb,0,en,UTF_8).trim();}}catch(Exception ignored){}
+                if(code==401||code==403)throw new SecurityException("HTTP "+code+(reason.isEmpty()?"":" ("+reason+")"));
+                throw new IOException("HTTP "+code+(reason.isEmpty()?"":" ("+reason+")"));
+            }
+            try(InputStream in=new BufferedInputStream(c.getInputStream(),262144);ByteArrayOutputStream out=new ByteArrayOutputStream()){
+                byte[] b=new byte[262144];for(int n;(n=in.read(b))!=-1;){if(out.size()+n>64*1024*1024)throw new IOException("limit");out.write(b,0,n);}
                 recent=new Presence(p);return out.toByteArray();
             }
         }finally{c.disconnect();}
@@ -278,6 +299,7 @@ final class WifiLink {
             byte[] data=a.getJSONObject("state").toString().getBytes(UTF_8),answer;
             try{answer=send(peer,"exchange",data);}
             catch(IOException e){
+                if(e.getMessage()!=null&&e.getMessage().startsWith("HTTP "))throw e;
                 String host=discover();if(host==null)throw e;
                 JSONObject next=new JSONObject(peer.toString()).put("host",host);answer=send(next,"exchange",data);persist(next);
             }
@@ -290,21 +312,35 @@ final class WifiLink {
             try(InputStream f=open(a.getString("path"))){f.read(new byte[131072]);}
             return true;
         }
+        if(op.equals("register")){
+            String h=a.getString("hash"),uri=a.getString("path");
+            if(!valid(h)||uri.isEmpty())return false;
+            try{
+                if(!MainActivity.hasMusicPermission(owner,Uri.parse(uri)))return false;
+                sources.put(h,uri);
+                return true;
+            }catch(Exception ignored){return false;}
+        }
         if(op.equals("hash")||op.equals("stage")){
-            String uri;long size=a.optLong("size");
+            String uri,h;long size=a.optLong("size");
             if(op.equals("stage")){
                 byte[] b=Base64.decode(a.getString("data"),Base64.DEFAULT);
-                File f=new File(root,hash(new ByteArrayInputStream(b))+".cache");
+                h=hex(MessageDigest.getInstance("SHA-256").digest(b));
+                File f=new File(root,h+".cache");
                 if(!f.exists())try(FileOutputStream out=new FileOutputStream(f)){out.write(b);}
                 uri=Uri.fromFile(f).toString();size=b.length;
-            }else uri=a.getString("path");
-            String h=hash(open(uri));sources.put(h,uri);return new JSONObject().put("hash",h).put("size",size);
+            }else {
+                uri=a.getString("path");
+                h=hash(open(uri));
+            }
+            sources.put(h,uri);return new JSONObject().put("hash",h).put("size",size);
         }
-        String h=a.getString("hash");if(!valid(h))throw new IOException();
-        long size=a.getLong("size");if(size<=0||size>4294967296L)throw new IOException();
+        String h=a.getString("hash");if(!valid(h))throw new IOException("hash");
+        long size=a.getLong("size");if(size<=0||size>4294967296L)throw new IOException("size");
         if(op.equals("push")){
+            String uri=sources.get(h);if(uri==null)throw new IOException("missing source");
             long pos=Long.parseLong(new String(send(peer,"offset/"+h,null),UTF_8));
-            try(InputStream in=open(sources.get(h))){
+            try(InputStream in=open(uri)){
                 for(long left=pos;left>0;){long n=in.skip(left);if(n<=0){if(in.read()<0)throw new EOFException();n=1;}left-=n;}
                 while(pos<size){
                     byte[] b=new byte[(int)Math.min(BLOCK,size-pos)];
